@@ -38,7 +38,7 @@ Versión 0.3.0 (tramos 1, 2 y 3 de 4).
 Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El repositorio es público y **no lleva datos**: la dirección y la clave del script van solo en el móvil y en tu hoja, y los ID de tus otras hojas solo en el script.
 
 ## Hoja «Organizador» (una vez)
-1. Crea una hoja de Google nueva llamada **Organizador**, con tu cuenta francisgabarron@gmail.com, la misma de las otras hojas.
+1. Crea una hoja de Google nueva llamada **Organizador**, con la misma cuenta de Google que tus otras hojas.
 2. Extensiones → Apps Script.
    - Borra lo que haya y pega el contenido de `google-sheets/Codigo.gs`.
    - Cambia `CAMBIA-ESTA-CLAVE` por una clave larga tuya.
