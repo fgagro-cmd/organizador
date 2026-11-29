@@ -1,7 +1,7 @@
 // node --test test/
 const test = require('node:test');
 const assert = require('node:assert');
-const L = require('../app/logic.js');
+const L = require('../logic.js');
 
 test('días de la semana y domingo de cierre', () => {
   assert.strictEqual(L.diaSemana('2026-11-29'), 7); // domingo
