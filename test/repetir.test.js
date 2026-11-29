@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const L = require('../app/logic.js');
+const L = require('../logic.js');
 const R = (r, f) => L.normalizarRepetir(r, f);
 function serie(f, r, n) { const out = [f]; for (let i = 0; i < n; i++) { f = L.siguienteFecha(f, r); if (!f) break; out.push(f); } return out; }
 
