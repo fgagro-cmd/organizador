@@ -217,6 +217,99 @@ function textoFecha(f, hoy) {
 const DIAS_LARGOS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 function textoDiaLargo(f) { return DIAS_LARGOS[diaSemana(f) - 1] + ' ' + deIso(f).getDate(); }
 
+/* ---------- Organización (Asesor, Gestión fincas, AgroServicios): solo lectura ---------- */
+const ORIGENES = {
+  asesor: { nombre: 'Asesor', corto: 'Asesor', cat: 'asesor', url: 'https://fgagro-cmd.github.io/asesor/' },
+  fincas: { nombre: 'Gestión fincas', corto: 'Fincas', cat: 'fincas', url: 'https://fgagro-cmd.github.io/stock-fincas/' },
+  agro: { nombre: 'AgroServicios', corto: 'AgroServicios', cat: 'servicios', url: 'https://fgagro-cmd.github.io/agroservicios/' },
+};
+const esIsoFecha = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
+
+/** Fila de la pestaña «Tareas» de una app (objeto por cabecera) → tarea para enseñar (no editable). */
+function deOrganizacion(origen, o) {
+  const tipo = o['Tipo'] || o['Categoría'] || '';
+  const lugar = o['Finca'] || o['Cliente'] || o['Máquina'] || '';
+  const titulo = String(o['Tarea'] || '').trim() || [tipo, lugar].filter(Boolean).join(' · ') || 'Tarea';
+  const fecha = esIsoFecha(o['Semana (domingo)']) ? o['Semana (domingo)'] : null;
+  const det = [];
+  if (o['Cliente'] && titulo.indexOf(o['Cliente']) < 0) det.push(o['Cliente']);
+  if (o['Finca'] && titulo.indexOf(o['Finca']) < 0) det.push(o['Finca']);
+  if (o['Máquina'] && titulo.indexOf(o['Máquina']) < 0) det.push(o['Máquina']);
+  const horas = parseFloat(String(o['Horas previstas'] || '').replace(',', '.'));
+  return {
+    id: 'org-' + origen + '-' + (o['ID tarea'] || titulo + '|' + (fecha || '')),
+    org: true, origen, origenId: o['ID tarea'] || '',
+    titulo, tipo, detalle: det.join(' · '), horas: horas > 0 ? horas : 0, quien: o['Quién'] || '', avance: o['% avance'] || '',
+    categoria: ORIGENES[origen] ? ORIGENES[origen].cat : 'personal',
+    fecha, semanal: !!fecha && diaSemana(fecha) === 7, hora: null,
+    prioridad: PRIORIDADES.indexOf(o['Prioridad']) > -1 ? o['Prioridad'] : 'Media',
+    estado: 'pendiente', apuntada: esIsoFecha(o['Apuntada']) ? o['Apuntada'] : '',
+  };
+}
+/** Fila de «Tareas hechas» de una app → registro para el Resumen. */
+function deHechaOrg(origen, o) {
+  const t = deOrganizacion(origen, o);
+  return {
+    id: t.id, org: true, origen, titulo: t.titulo, categoria: t.categoria,
+    hecha: esIsoFecha(o['Hecha']) ? o['Hecha'] : null,
+    prevista: esIsoFecha(o['Semana prevista (domingo)']) ? o['Semana prevista (domingo)'] : null,
+    enPlazo: o['En plazo'] ? o['En plazo'] === 'Sí' : null,
+  };
+}
+/** Lectura del script → { pendientes, hechas, estado por fuente }. */
+function leerLectura(lectura) {
+  const out = { pendientes: [], hechas: [], fuentes: {} };
+  if (!lectura || !lectura.fuentes) return out;
+  Object.keys(ORIGENES).forEach((k) => {
+    const f = lectura.fuentes[k];
+    if (!f) return;
+    out.fuentes[k] = { ok: !!f.ok, error: f.error || '', copiada: f.copiada || '' };
+    if (!f.ok) return;
+    (f.tareas || []).forEach((o) => out.pendientes.push(deOrganizacion(k, o)));
+    (f.hechas || []).forEach((o) => { const h = deHechaOrg(k, o); if (h.hecha) out.hechas.push(h); });
+  });
+  return out;
+}
+/** Texto de la fecha límite de una tarea de Organización (semanas de lunes a domingo). */
+function textoLimiteOrg(t, hoy) {
+  if (!t.fecha) return 'sin fecha';
+  if (!t.semanal) return textoFecha(t.fecha, hoy);
+  if (t.fecha < hoy) return 'semana del ' + deIso(lunesDe(t.fecha)).getDate() + ' ' + MESES[deIso(lunesDe(t.fecha)).getMonth()];
+  if (t.fecha === domingoDe(hoy)) return 'esta semana';
+  if (t.fecha === domingoDe(sumarDias(hoy, 7))) return 'la semana que viene';
+  return 'semana del ' + deIso(lunesDe(t.fecha)).getDate() + ' ' + MESES[deIso(lunesDe(t.fecha)).getMonth()];
+}
+
+/* ---------- Copia a la hoja «Organizador» y al calendario «Tareas» ---------- */
+function enPlazo(t) { return t.fecha && t.hecha ? (t.hecha <= t.fecha ? 'Sí' : 'No') : ''; }
+const TEXTO_SUB = (t) => (t.subtareas || []).map((s) => (s.hecha ? '✓ ' : '· ') + s.texto).join('\n');
+function tablasCopia(tareas, cats) {
+  const nom = (id) => { const c = (cats || []).find((x) => x.id === id); return c ? c.nombre : id; };
+  const propias = tareas.filter((t) => !t.org);
+  const pend = propias.filter((t) => t.estado !== 'hecha').sort(ordenTareas);
+  const hechas = propias.filter((t) => t.estado === 'hecha').sort((a, b) => ((b.hecha || '') > (a.hecha || '') ? 1 : -1));
+  return [
+    { nombre: 'Tareas', cabecera: ['Semana (domingo)', 'Fecha', 'Hora', 'Categoría', 'Prioridad', 'Tarea', 'Repetir', 'Aviso', 'Subtareas', 'Notas', 'Apuntada', 'ID tarea'],
+      filas: pend.map((t) => [t.fecha ? domingoDe(t.fecha) : '', t.fecha || '', t.hora || '', nom(t.categoria), t.prioridad, t.titulo, textoRepetir(t.repetir), textoAviso(t.aviso, t.hora), (t.subtareas || []).length ? (t.subtareas.filter((x) => x.hecha).length + '/' + t.subtareas.length) : '', t.notas || '', (t.creada || '').slice(0, 10), t.id]),
+      fechas: [0, 1, 10] },
+    { nombre: 'Tareas hechas', cabecera: ['Hecha', 'Semana prevista (domingo)', 'En plazo', 'Categoría', 'Prioridad', 'Tarea', 'Apuntada', 'ID tarea'],
+      filas: hechas.map((t) => [t.hecha || '', t.fecha ? domingoDe(t.fecha) : '', enPlazo(t), nom(t.categoria), t.prioridad, t.titulo, (t.creada || '').slice(0, 10), t.id]),
+      fechas: [0, 1, 6] },
+    { nombre: 'Subtareas', cabecera: ['ID tarea', 'Tarea', 'Paso', 'Hecho'],
+      filas: [].concat(...propias.map((t) => (t.subtareas || []).map((s) => [t.id, t.titulo, s.texto, s.hecha ? 'Sí' : 'No']))), fechas: [] },
+    { nombre: 'Categorías', cabecera: ['Orden', 'Icono', 'Nombre', 'Color', 'Oculta', 'ID'],
+      filas: (cats || []).slice().sort((a, b) => a.orden - b.orden).map((c) => [String(c.orden + 1), c.icono, c.nombre, c.color, c.oculta ? 'Sí' : 'No', c.id]), fechas: [] },
+  ];
+}
+function calendarioCopia(tareas, cats) {
+  const cat = (id) => (cats || []).find((x) => x.id === id) || { nombre: id, icono: '' };
+  return tareas.filter((t) => !t.org && t.estado !== 'hecha' && t.fecha).map((t) => ({
+    id: t.id, fecha: t.fecha, hora: t.hora || '', aviso: t.aviso === null || t.aviso === undefined ? null : t.aviso,
+    titulo: t.titulo, prioridad: t.prioridad, icono: cat(t.categoria).icono, categoria: cat(t.categoria).nombre,
+    repetir: textoRepetir(t.repetir), subtareas: TEXTO_SUB(t), notas: t.notas || '',
+  }));
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
+  module.exports = { ORIGENES, deOrganizacion, deHechaOrg, leerLectura, textoLimiteOrg, enPlazo, tablasCopia, calendarioCopia, avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
 }

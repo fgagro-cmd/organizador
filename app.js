@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.2.0';
+  const VERSION_APP = '0.3.0';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -55,10 +55,18 @@
     fijarAjuste: (clave, valor) => tx('ajustes', 'readwrite', (t) => pedir(t.objectStore('ajustes').put({ clave, valor }))),
   };
 
+  // Cada cambio en tareas o categorías deja la copia pendiente de enviar
+  ['guardar', 'borrar', 'guardarCategorias'].forEach((k) => {
+    const f = Datos[k];
+    Datos[k] = (...a) => f(...a).then((r) => { marcarCambio(); return r; });
+  });
+
   /* ---------- Estado y utilidades ---------- */
   const hoy0 = hoyIso();
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
+    org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
+    con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
   const COLORES = ['fincas', 'asesor', 'ventas', 'servicios', 'casa', 'personal', 'proyectos', 'ocio'];
@@ -70,6 +78,9 @@
   const catsOrden = () => E.cats.slice().sort((a, b) => a.orden - b.orden);
   const catsVisibles = () => catsOrden().filter((c) => !c.oculta);
   function catDe(id) { return E.cats.find((c) => c.id === id) || E.cats.find((c) => c.id === 'personal') || { id: 'personal', nombre: 'Personal', icono: '🙋', color: 'personal' }; }
+  const visibles = () => E.tareas.concat(E.org.pendientes);
+  const hora = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const cuando = (iso) => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; const f = iso.slice(0, 10) === new Date().toISOString().slice(0, 10) || hoyIso(d) === hoyIso() ? '' : d.getDate() + '/' + (d.getMonth() + 1) + ' '; return f + hora(iso); };
   const corto = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
 
   /* ---------- Aviso flotante ---------- */
@@ -83,19 +94,36 @@
     toastT = setTimeout(() => { el.className = 'toast'; }, accion ? 5000 : 2500);
   }
 
+  /* ---------- Línea de estado: Organización y copia ---------- */
+  function lineaEstado() {
+    if (!E.con.url) return '<button class="sync" type="button" data-ir="ajustes">⚙ Conecta la hoja «Organizador» para ver Asesor, Fincas y AgroServicios</button>';
+    const partes = [];
+    if (E.org.leyendo) partes.push('Leyendo Organización…');
+    else if (E.org.error) partes.push('⚠ Organización: ' + E.org.error);
+    else if (E.org.leida) {
+      const nombres = { asesor: 'Asesor', fincas: 'Fincas', agro: 'AgroServicios' };
+      Object.keys(nombres).forEach((k) => { const f = E.org.fuentes[k]; if (f) partes.push(nombres[k] + ' ' + (f.ok ? (cuando(f.copiada) || '✓') : '⚠')); });
+      partes.push('leído ' + hora(E.org.leida));
+    }
+    const copia = E.con.enviando ? 'copiando…' : E.con.error ? '⚠ copia: ' + E.con.error : E.con.pendiente ? 'copia pendiente' : E.con.copia ? 'copia ' + cuando(E.con.copia) : '';
+    if (copia) partes.push(copia);
+    return '<button class="sync" type="button" data-ir="leer" aria-label="Volver a leer Organización">↻ ' + esc(partes.join(' · ')) + '</button>';
+  }
+
   /* ---------- Cabecera ---------- */
   function pintarCabecera() {
     const hoy = hoyIso();
     const pend = E.tareas.filter((t) => t.estado !== 'hecha');
     let h = '';
     if (E.tab === 'tareas') {
+      const pend = visibles().filter((t) => t.estado !== 'hecha');
       const paraHoy = pend.filter((t) => t.fecha && t.fecha <= hoy).length;
       const atras = pend.filter((t) => t.fecha && t.fecha < hoy).length;
-      h = '<div class="top-row"><h1>Organizador</h1><button class="icon-btn" type="button" id="btnCats" aria-label="Editar categorías"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></div>' +
+      h = '<div class="top-row"><h1>Organizador</h1><span class="top-btns"><button class="icon-btn" type="button" id="btnAjustes" aria-label="Ajustes y conexión"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button><button class="icon-btn" type="button" id="btnCats" aria-label="Editar categorías"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></span></div>' +
         '<div class="total"><span>Para hoy · ' + esc(textoDiaLargo(hoy)) + '</span><strong>' + paraHoy + '</strong></div>' +
-        '<div class="total sub-total"><span>' + (atras ? atras + (atras === 1 ? ' atrasada' : ' atrasadas') + ' · ' : '') + pend.length + ' pendientes en total</span></div>';
+        '<div class="total sub-total"><span>' + (atras ? atras + (atras === 1 ? ' atrasada' : ' atrasadas') + ' · ' : '') + pend.length + ' pendientes en total</span></div>' + lineaEstado();
     } else if (E.tab === 'calendario') {
-      const enMes = pend.filter((t) => t.fecha && t.fecha.slice(0, 7) === E.cal.y + '-' + String(E.cal.m + 1).padStart(2, '0')).length;
+      const enMes = visibles().filter((t) => t.estado !== 'hecha').filter((t) => t.fecha && t.fecha.slice(0, 7) === E.cal.y + '-' + String(E.cal.m + 1).padStart(2, '0')).length;
       h = '<div class="top-row"><h1>Calendario</h1><button class="icon-btn" type="button" id="btnHoy" aria-label="Ir a hoy">Hoy</button></div>' +
         '<div class="total"><span>Pendientes en ' + MESES_L[E.cal.m] + '</span><strong>' + enMes + '</strong></div>';
     } else {
@@ -105,7 +133,21 @@
   }
 
   /* ---------- Fila de tarea ---------- */
+  function filaOrg(t, hoy, opts) {
+    const c = catDe(t.categoria);
+    const o = ORIGENES[t.origen];
+    const atrasada = t.fecha && t.fecha < hoy;
+    const sub = [];
+    if (t.fecha && !(opts && opts.sinFecha && !t.semanal)) { const tx = textoLimiteOrg(t, hoy); sub.push(atrasada ? '<span class="pill late">' + esc(tx) + '</span>' : '<span>' + esc(tx) + '</span>'); }
+    if (t.horas) sub.push('<span>' + String(t.horas).replace('.', ',') + ' h</span>');
+    sub.push('<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>');
+    if (t.detalle) sub.push('<span>' + esc(t.detalle) + '</span>');
+    return '<li class="row org prio-' + t.prioridad.toLowerCase() + ' c-' + c.color + (atrasada ? ' late' : '') + '" data-id="' + esc(t.id) + '">' +
+      '<div class="main"><button class="name" type="button" data-acc="abrir">' + esc(t.titulo) + '</button><div class="sub">' + sub.join('') + '</div></div>' +
+      '<a class="go" href="' + esc(o.url) + '" target="_blank" rel="noopener" aria-label="Abrir en ' + esc(o.nombre) + '">' + esc(o.corto) + ' ↗</a></li>';
+  }
   function filaTarea(t, hoy, opts) {
+    if (t.org) return filaOrg(t, hoy, opts);
     const c = catDe(t.categoria);
     const hecha = t.estado === 'hecha';
     const atrasada = !hecha && t.fecha && t.fecha < hoy;
@@ -128,11 +170,12 @@
   /* ---------- S01 Lista ---------- */
   function pintarTareas() {
     const hoy = hoyIso();
-    const cont = contadores(E.tareas, hoy, E.cats);
+    const todas = visibles();
+    const cont = contadores(todas, hoy, E.cats);
     const filtros = [{ id: 'todas', txt: 'Todas' }, { id: 'hoy', txt: 'Hoy' }].concat(catsVisibles().map((c) => ({ id: c.id, txt: c.icono + ' ' + c.nombre, cls: 'c-' + c.color })));
     let h = '<nav class="chips" aria-label="Filtrar por categoría">' + filtros.map((f) =>
       '<button class="chip ' + (f.cls || '') + '" type="button" aria-pressed="' + (E.filtro === f.id) + '" data-filtro="' + esc(f.id) + '">' + esc(f.txt) + (cont[f.id] ? ' <small>' + cont[f.id] + '</small>' : '') + '</button>').join('') + '</nav>';
-    const g = agrupar(E.tareas, hoy, E.filtro);
+    const g = agrupar(todas, hoy, E.filtro);
     let hay = false;
     GRUPOS.forEach((gr) => {
       const lista = g[gr.id];
@@ -148,14 +191,14 @@
     });
     if (!hay) {
       const c = E.cats.find((x) => x.id === E.filtro);
-      h += '<div class="empty">' + (E.tareas.length ? 'Nada pendiente' + (c ? ' en ' + esc(c.nombre) : E.filtro === 'hoy' ? ' para hoy' : ' aquí') + '.' : 'Aún no hay tareas.') + '<br>Toca <b>+ Tarea</b> para apuntar algo.</div>';
+      h += '<div class="empty">' + (todas.length ? 'Nada pendiente' + (c ? ' en ' + esc(c.nombre) : E.filtro === 'hoy' ? ' para hoy' : ' aquí') + '.' : 'Aún no hay tareas.') + '<br>Toca <b>+ Tarea</b> para apuntar algo.</div>';
     }
     $('#view').innerHTML = h;
   }
 
   /* ---------- S07 Calendario ---------- */
   function puntosDia(dia, hoy) {
-    const ts = E.tareas.filter((t) => t.estado !== 'hecha' && t.fecha === dia);
+    const ts = visibles().filter((t) => t.estado !== 'hecha' && t.fecha === dia);
     if (!ts.length) return '';
     const late = dia < hoy;
     const colores = [];
@@ -172,11 +215,11 @@
       h += '<div class="cal"><div class="cal-head"><button type="button" data-mes="-1" aria-label="Mes anterior">‹</button><span>' + MESES_L[m] + ' ' + y + '</span><button type="button" data-mes="1" aria-label="Mes siguiente">›</button></div><div class="cal-grid">' +
         DIAS_CORTOS.map((d) => '<span class="wd">' + d + '</span>').join('') +
         g.map((d) => {
-          const n = E.tareas.filter((t) => t.estado !== 'hecha' && t.fecha === d).length;
+          const n = visibles().filter((t) => t.estado !== 'hecha' && t.fecha === d).length;
           const cls = [d.slice(0, 7) !== mesTxt ? 'out' : '', d === hoy ? 'today' : ''].join(' ').trim();
           return '<button type="button" class="' + cls + '" data-dia="' + d + '" aria-pressed="' + (d === dia) + '" aria-label="' + esc(textoDiaLargo(d) + ' de ' + MESES_L[deIso(d).getMonth()] + ', ' + n + (n === 1 ? ' tarea' : ' tareas')) + '"><span>' + deIso(d).getDate() + '</span><span class="dots">' + puntosDia(d, hoy) + '</span></button>';
         }).join('') + '</div></div>';
-      const ts = tareasDelDia(E.tareas, dia);
+      const ts = tareasDelDia(visibles(), dia);
       h += '<h2 class="day">' + esc((dia === hoy ? 'Hoy · ' : '') + textoDiaLargo(dia) + ' de ' + MESES_L[deIso(dia).getMonth()]) + ' <span>' + ts.length + '</span></h2>';
       h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<div class="empty">Día libre.<br>Toca <b>+ Tarea</b> para apuntar algo este día.</div>';
       const sinFecha = E.tareas.filter((t) => t.estado !== 'hecha' && !t.fecha).length;
@@ -188,7 +231,7 @@
       h += '<div class="cal cal-week"><div class="cal-head"><button type="button" data-semana="-1" aria-label="Semana anterior">‹</button><span>' + tit + '</span><button type="button" data-semana="1" aria-label="Semana siguiente">›</button></div></div>';
       for (let i = 0; i < 7; i++) {
         const d = sumarDias(lunes, i);
-        const ts = tareasDelDia(E.tareas, d);
+        const ts = tareasDelDia(visibles(), d);
         h += '<h2 class="day' + (d === hoy ? ' is-today' : '') + '"><button type="button" class="fold" data-dia="' + d + '" data-irmes="1">' + esc((d === hoy ? 'Hoy · ' : '') + textoDiaLargo(d)) + '</button> <span>' + (ts.length || '') + '</span></h2>';
         h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<p class="hint week-empty">—</p>';
       }
@@ -493,6 +536,160 @@
     };
   }
 
+  /* ---------- Conexión con la hoja «Organizador» (tramo 3) ---------- */
+  async function llamar(accion, extra, url, clave) {
+    const u = url || E.con.url, k = clave || E.con.clave;
+    if (!u || !k) throw new Error('sin configurar');
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 45000);
+    try {
+      // Sin cabeceras: el navegador lo manda como texto y Google no pide permiso previo (CORS)
+      const res = await fetch(u, { method: 'POST', body: JSON.stringify(Object.assign({ accion, clave: k }, extra || {})), signal: ctrl.signal, redirect: 'follow' });
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error === 'clave' ? 'la clave no coincide con la del script' : (j.error || 'error del script'));
+      return j;
+    } catch (err) {
+      if (err.name === 'AbortError') throw new Error('el script tarda demasiado');
+      if (err instanceof TypeError) throw new Error(navigator.onLine ? 'no se pudo contactar con el script (revisa la dirección)' : 'sin conexión');
+      throw err;
+    } finally { clearTimeout(to); }
+  }
+
+  let envioT = null;
+  function marcarCambio() {
+    E.con.pendiente = true;
+    Datos.fijarAjuste('pendiente', true).catch(() => {});
+    if (!E.con.url) return;
+    clearTimeout(envioT);
+    envioT = setTimeout(enviar, 1500);
+  }
+  async function enviar() {
+    if (!E.con.url || E.con.enviando) return;
+    if (!navigator.onLine) { E.con.error = ''; pintarCabecera(); return; }
+    E.con.enviando = true; pintarCabecera();
+    try {
+      const estado = JSON.stringify({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso(), tareas: E.tareas, categorias: E.cats });
+      const r = await llamar('sincronizar', { tablas: tablasCopia(E.tareas, E.cats), estado, cal: calendarioCopia(E.tareas, E.cats) });
+      E.con.copia = r.fecha || ahoraIso(); E.con.pendiente = false; E.con.error = '';
+      E.con.cal = r.calendario || null;
+      if (r.calendario && r.calendario.ok === false) E.con.error = 'Calendar: ' + r.calendario.error;
+      await Datos.fijarAjuste('pendiente', false); await Datos.fijarAjuste('copia', E.con.copia);
+    } catch (err) {
+      E.con.error = err.message || String(err);
+    } finally {
+      E.con.enviando = false; pintarCabecera();
+    }
+  }
+
+  let ultimaLectura = 0;
+  async function leerOrganizacion(manual) {
+    if (!E.con.url || E.org.leyendo) return;
+    if (!navigator.onLine) { if (manual) toast('Sin conexión: ves lo leído ' + (E.org.leida ? 'a las ' + hora(E.org.leida) : 'antes')); return; }
+    E.org.leyendo = true; E.org.error = ''; if (E.tab === 'tareas') pintarCabecera();
+    try {
+      const r = await llamar('organizacion');
+      aplicarLectura(r);
+      await Datos.fijarAjuste('organizacion', r);
+      ultimaLectura = Date.now();
+      if (manual) { const n = E.org.pendientes.length; toast('Organización al día: ' + n + (n === 1 ? ' tarea pendiente' : ' tareas pendientes')); }
+    } catch (err) {
+      E.org.error = err.message || String(err);
+    } finally {
+      E.org.leyendo = false; pintar();
+    }
+  }
+  function aplicarLectura(r) {
+    const l = leerLectura(r);
+    E.org.pendientes = l.pendientes; E.org.hechas = l.hechas; E.org.fuentes = l.fuentes; E.org.leida = r && r.leida || null;
+    const malas = Object.keys(l.fuentes).filter((k) => !l.fuentes[k].ok && l.fuentes[k].error !== 'sin configurar');
+    E.org.error = malas.length ? 'no se pudo leer ' + malas.map((k) => ORIGENES[k].nombre).join(', ') : '';
+  }
+
+  /* ---------- Ficha de una tarea de Organización ---------- */
+  function abrirOrg(id) {
+    const t = E.org.pendientes.find((x) => x.id === id);
+    if (!t) return;
+    const o = ORIGENES[t.origen];
+    const c = catDe(t.categoria);
+    const filas = [['Viene de', o.nombre], ['Tipo', t.tipo], ['Cuándo', t.fecha ? textoLimiteOrg(t, hoyIso()) + (t.semanal ? ' (hasta el domingo ' + deIso(t.fecha).getDate() + ')' : '') : 'sin fecha'],
+      ['Prioridad', t.prioridad], ['Dónde', t.detalle], ['Horas previstas', t.horas ? String(t.horas).replace('.', ',') + ' h' : ''], ['Quién', t.quien], ['Apuntada', t.apuntada ? t.apuntada.split('-').reverse().join('/') : '']].filter((x) => x[1]);
+    abrirHojaBase('<section class="sheet c-' + c.color + '" role="dialog" aria-modal="true" aria-labelledby="orgTit"><header><h2 id="orgTit">' + esc(t.titulo) + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><div class="box">' + filas.map((f) => '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>').join('') + '</div>' +
+      '<p class="hint">Esta tarea es de ' + esc(o.nombre) + '. Se cierra allí y desaparece de aquí en la siguiente lectura.</p>' +
+      '<div class="actions"><a class="btn primary btn-link" href="' + esc(o.url) + '" target="_blank" rel="noopener">Abrir ' + esc(o.nombre) + ' ↗</a></div></div></section>');
+    setTimeout(() => { const x = $('.sheet .x'); if (x) x.focus(); }, 50);
+  }
+
+  /* ---------- Ajustes ---------- */
+  function abrirAjustes() {
+    const f = E.org.fuentes;
+    const est = (k) => { const x = f[k]; if (!x) return '—'; if (!x.ok) return x.error === 'sin configurar' ? 'falta su ID en el script' : '⚠ ' + x.error; return 'copiada ' + (cuando(x.copiada) || '—'); };
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="ajTit"><header><h2 id="ajTit">Ajustes</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body">' +
+      '<h3>Conexión con la hoja «Organizador»</h3>' +
+      '<p class="hint">Copia de seguridad, lectura de Asesor, Gestión fincas y AgroServicios, y avisos en Google Calendar. Los pasos están en el README del repositorio.</p>' +
+      '<label class="fld"><span>Dirección del script (termina en /exec)</span><input type="url" id="ajUrl" value="' + esc(E.con.url) + '" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>' +
+      '<label class="fld"><span>Clave</span><input type="text" id="ajClave" value="' + esc(E.con.clave) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
+      '<div class="actions two"><button type="button" class="btn" id="ajQuitar"' + (E.con.url ? '' : ' disabled') + '>Desconectar</button><button type="button" class="btn primary" id="ajProbar">Probar y activar</button></div>' +
+      '<p class="hint" id="ajMsg" role="status"></p>' +
+      (E.con.url ? '<div class="sep"></div><h3>Estado</h3><div class="box">' +
+        '<div><span>Asesor</span><b>' + esc(est('asesor')) + '</b></div><div><span>Gestión fincas</span><b>' + esc(est('fincas')) + '</b></div><div><span>AgroServicios</span><b>' + esc(est('agro')) + '</b></div>' +
+        '<div><span>Última lectura</span><b>' + esc(cuando(E.org.leida) || '—') + '</b></div>' +
+        '<div><span>Última copia</span><b>' + esc(E.con.pendiente ? 'pendiente' : (cuando(E.con.copia) || '—')) + '</b></div>' +
+        '<div><span>Calendario «Tareas»</span><b>' + esc(E.con.cal ? (E.con.cal.ok ? E.con.cal.eventos + ' eventos' : '⚠ ' + E.con.cal.error) : '—') + '</b></div></div>' +
+        '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Copiar ahora</button></div>' +
+        '<div class="sep"></div><h3>Restaurar</h3><p class="hint">Trae las tareas y categorías guardadas en la hoja. Sustituye lo que hay en este móvil.</p>' +
+        '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Restaurar desde la hoja</button></div>' : '') +
+      '<div class="sep"></div><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
+    const msg = (t, err) => { const m = $('#ajMsg'); m.textContent = t; m.classList.toggle('warn', !!err); };
+    $('#ajProbar').onclick = async () => {
+      const url = $('#ajUrl').value.trim(), clave = $('#ajClave').value.trim();
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)) { msg('La dirección debe empezar por https://script.google.com/macros/s/ y terminar en /exec', true); return; }
+      if (clave.length < 8) { msg('Usa una clave de al menos 8 caracteres, la misma que en el script', true); return; }
+      msg('Probando…');
+      try {
+        const r = await llamar('ping', null, url, clave);
+        E.con.url = url; E.con.clave = clave;
+        await Datos.fijarAjuste('conexion', { url, clave });
+        const faltan = Object.keys(r.hojas || {}).filter((k) => !r.hojas[k]).map((k) => ORIGENES[k].nombre);
+        msg('Conectado.' + (faltan.length ? ' Falta poner en el script el ID de: ' + faltan.join(', ') + '.' : ''));
+        await enviar(); await leerOrganizacion(false);
+        cerrarHoja(); toast('Conectado con la hoja «Organizador»');
+      } catch (err) { msg('No funciona: ' + err.message, true); }
+    };
+    $('#ajQuitar').onclick = async () => {
+      E.con = { url: '', clave: '', copia: null, pendiente: E.con.pendiente, enviando: false, error: '', cal: null };
+      E.org = { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' };
+      await Datos.fijarAjuste('conexion', null); await Datos.fijarAjuste('organizacion', null);
+      cerrarHoja(); pintar(); toast('Desconectado. Tus tareas siguen en el móvil.');
+    };
+    if (E.con.url) {
+      $('#ajLeer').onclick = async () => { cerrarHoja(); await leerOrganizacion(true); };
+      $('#ajCopiar').onclick = async () => { cerrarHoja(); await enviar(); toast(E.con.error ? 'No se pudo copiar: ' + E.con.error : 'Copiado en la hoja'); };
+      const br = $('#ajRestaurar');
+      br.onclick = async () => {
+        if (!br.classList.contains('armed')) { br.classList.add('armed'); br.textContent = 'Toca otra vez: sustituye lo del móvil'; return; }
+        br.disabled = true; br.textContent = 'Restaurando…';
+        try {
+          const r = await llamar('estado');
+          const est = JSON.parse(r.estado);
+          if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas)) throw new Error('la copia no es del Organizador');
+          await tx(['tareas', 'categorias'], 'readwrite', async (t) => {
+            const st = t.objectStore('tareas'), sc = t.objectStore('categorias');
+            await pedir(st.clear());
+            const cs = Array.isArray(est.categorias) && est.categorias.length ? est.categorias : null;
+            if (cs) await pedir(sc.clear());
+            await Promise.all(est.tareas.map((x) => pedir(st.put(x))).concat((cs || []).map((c) => pedir(sc.put(c)))));
+          });
+          E.cats = await Datos.categorias();
+          E.con.pendiente = false; await Datos.fijarAjuste('pendiente', false);
+          cerrarHoja(); await recargar();
+          toast('Restauradas ' + est.tareas.length + ' tareas (copia del ' + cuando(r.fecha) + ')');
+        } catch (err) { br.disabled = false; br.textContent = 'Restaurar desde la hoja'; br.classList.remove('armed'); toast('No se pudo restaurar: ' + err.message); }
+      };
+    }
+  }
+
   /* ---------- Eventos ---------- */
   document.querySelector('.tabs').addEventListener('click', (e) => {
     const b = e.target.closest('.tab'); if (!b) return;
@@ -503,6 +700,8 @@
   $('#fab').addEventListener('click', () => abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined));
   $('#top').addEventListener('click', (e) => {
     if (e.target.closest('#btnCats')) abrirCategorias();
+    if (e.target.closest('#btnAjustes') || e.target.closest('[data-ir=ajustes]')) abrirAjustes();
+    if (e.target.closest('[data-ir=leer]')) { leerOrganizacion(true); if (E.con.pendiente || E.con.error) enviar(); }
     if (e.target.closest('#btnHoy')) { const h = hoyIso(); E.cal.dia = h; E.cal.y = deIso(h).getFullYear(); E.cal.m = deIso(h).getMonth(); pintar(); }
   });
   $('#view').addEventListener('click', (e) => {
@@ -533,11 +732,18 @@
     const id = acc.closest('[data-id]').dataset.id;
     if (acc.dataset.acc === 'check') completar(id);
     else if (acc.dataset.acc === 'star') destacar(id);
-    else if (acc.dataset.acc === 'abrir') abrirTarea(id);
+    else if (acc.dataset.acc === 'abrir') { if (id.indexOf('org-') === 0) abrirOrg(id); else abrirTarea(id); }
   });
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarDia(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    revisarDia();
+    if (E.con.url && Date.now() - ultimaLectura > 5 * 60000) leerOrganizacion(false);
+    if (E.con.pendiente) enviar();
+  });
+  window.addEventListener('online', () => { if (E.con.pendiente) enviar(); leerOrganizacion(false); });
+  window.addEventListener('offline', () => pintarCabecera());
   setInterval(revisarDia, 60000);
 
   /* ---------- Arranque ---------- */
@@ -548,9 +754,16 @@
         E.cats = CATEGORIAS.map((c, i) => ({ id: c.id, nombre: c.nombre, icono: c.icono, color: c.id, orden: i, oculta: false }));
         await Datos.guardarCategorias(E.cats);
       }
+      const con = await Datos.ajuste('conexion');
+      if (con && con.url) { E.con.url = con.url; E.con.clave = con.clave; }
+      E.con.pendiente = !!(await Datos.ajuste('pendiente'));
+      E.con.copia = (await Datos.ajuste('copia')) || null;
+      const cache = await Datos.ajuste('organizacion');
+      if (cache && E.con.url) aplicarLectura(cache);
       const f = await Datos.ajuste('filtro');
       if (f && (f === 'todas' || f === 'hoy' || E.cats.some((c) => c.id === f && !c.oculta))) E.filtro = f;
       await recargar();
+      if (E.con.url) { leerOrganizacion(false); if (E.con.pendiente) enviar(); }
     } catch (err) {
       $('#view').innerHTML = '<div class="notice">No se pudo abrir la base de datos del móvil: ' + esc(err && err.message ? err.message : err) + '</div>';
     }
