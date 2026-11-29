@@ -262,3 +262,21 @@ details.more[open] > summary::before { content: "▾ "; }
 #catAdd { width: 100%; margin-top: 10px; }
 #fRepHint, #fAvisoHint { margin: 8px 2px 0; }
 #fRepHint:empty, #fAvisoHint:empty { display: none; }
+
+/* ---------- Tramo 3 ---------- */
+.top-btns { display: flex; gap: 4px; margin-right: -10px; }
+.top-btns .icon-btn { margin: -6px 0; }
+.row.org { border-left-style: dashed; }
+.row.org .main { padding-left: 2px; }
+.row .go { text-decoration: none; min-height: 44px; display: flex; align-items: center; padding: 0 4px; white-space: nowrap; }
+.box { background: var(--surface); border-radius: var(--radius-md); padding: 10px 12px; margin-bottom: 14px; font-size: 14.5px; display: grid; gap: 6px; box-shadow: var(--shadow-card); }
+.box div { display: flex; justify-content: space-between; gap: 12px; }
+.box div span { color: var(--text-muted); }
+.box div b { text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.btn-link { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.sep { height: 1px; background: var(--border); margin: 18px 0; }
+.sheet h3 { font-size: 15px; margin: 4px 0 8px; }
+.small { font-size: 13px; color: var(--text-muted); }
+.hint.warn { color: var(--danger); }
+input[type=url] { width: 100%; min-height: var(--control-h); padding: 0 12px; border-radius: var(--radius-md); border: 1.5px solid var(--border-input); background: var(--surface); outline: none; }
+input[type=url]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
