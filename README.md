@@ -2,7 +2,7 @@
 
 App para el móvil Android que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.3.0 (tramos 1, 2 y 3 de 4).
+Versión 0.4.0 (los 4 tramos).
 
 ## Qué hace ya
 - **Tareas**:
@@ -29,10 +29,19 @@ Versión 0.3.0 (tramos 1, 2 y 3 de 4).
   - Tus tareas con fecha van al calendario «Tareas» con su aviso.
   - En un móvil nuevo: «Restaurar desde la hoja».
 
-## Lo que falta
-- **Tramo 4**:
-  - Pestaña **Hábitos**: diarios, semanales y mensuales, con racha y fuerza.
-  - Panel **Resumen**: objetivo de 5 al día y 25 a la semana, racha (los domingos no la rompen), gráficos por día, por categoría y por app.
+- **Hábitos**:
+  - Diarios, días concretos, cada N días, X veces por semana, X veces al mes o un día al mes.
+  - Se marcan con sí/no o con una cantidad (por ejemplo, 2 L).
+  - Un toque lo marca como hecho. Mantenlo pulsado para saltar, marcar «no» o apuntar la cantidad.
+  - Tira de la semana en cada hábito. En el detalle: racha y mejor racha, fuerza (como Loop: un fallo no tira la racha entera), últimos 30 días, veces totales y calendario del mes.
+  - Saltar un día no rompe la racha. Archivar conserva la historia.
+  - Aviso opcional en el calendario «Hábitos», aparte del tuyo.
+- **Resumen**:
+  - Racha y mejor racha de días con el objetivo cumplido. Los días libres (por defecto, domingo) y las vacaciones no la rompen.
+  - Selector Día, Semana, Mes y Año: anillo del objetivo (5 al día, 25 a la semana, se cambia en «Objetivo»), hechas comparadas con el periodo anterior, % en plazo, atrasadas ahora y % de hábitos.
+  - Barras por día o por mes con el color de cada categoría.
+  - Por categoría, de qué app vienen, tus mejores días y mapa del último año.
+  - Cuentan también las tareas que cierras en Asesor, Gestión fincas y AgroServicios.
 
 ## Datos
 Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El repositorio es público y **no lleva datos**: la dirección y la clave del script van solo en el móvil y en tu hoja, y los ID de tus otras hojas solo en el script.

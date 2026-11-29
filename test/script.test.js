@@ -80,3 +80,36 @@ test('calendario: crea, no duplica, cambia hora y aviso, borra lo que sobra', ()
   r = c.sincronizarCalendario([]);
   assert.strictEqual(eventos.length, 0);
 });
+
+test('calendario «Hábitos»: crea series, no repite si no cambia, rehace al cambiar y borra las que sobran', () => {
+  const props = {};
+  const series = {};
+  let n = 0;
+  const regla = { calls: [] };
+  const chain = new Proxy({}, { get: (_, k) => (...a) => { regla.calls.push([k].concat(a)); return chain; } });
+  const calH = {
+    isOwnedByMe: () => true,
+    createEventSeries: (titulo, ini, fin, rec, o) => { const id = 's' + (++n); const se = { getId: () => id, removeAllReminders: () => {}, addPopupReminder: () => {}, deleteEventSeries: () => { delete series[id]; } }; series[id] = { titulo, ini, desc: o.description }; return se; },
+    getEventSeriesById: (id) => (series[id] ? { deleteEventSeries: () => { delete series[id]; } } : null),
+  };
+  const fs = require('fs'), vm = require('vm');
+  const ctx = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
+    CalendarApp: { getCalendarsByName: () => [calH], newRecurrence: () => chain, Weekday: { MONDAY: 'MO', TUESDAY: 'TU', WEDNESDAY: 'WE', THURSDAY: 'TH', FRIDAY: 'FR', SATURDAY: 'SA', SUNDAY: 'SU' }, Color: { PALE_BLUE: 'pb' } },
+    Utilities: { parseDate: (s) => new Date(s.replace(' ', 'T') + ':00') }, Session: { getScriptTimeZone: () => 'Europe/Madrid' },
+    SpreadsheetApp: {}, LockService: {}, ContentService: {}, Logger: { log: () => {} },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/../google-sheets/Codigo.gs', 'utf8') + '\nthis.sincronizarHabitos = sincronizarHabitos;', ctx);
+  const leer = { id: 'ha-1', nombre: 'Leer', icono: '📖', aviso: '22:00', inicio: '2026-11-30', frecuencia: { tipo: 'diaria' }, texto: 'cada día' };
+  const riego = { id: 'ha-2', nombre: 'Riegos', icono: '💧', aviso: '08:00', inicio: '2026-11-30', frecuencia: { tipo: 'dias', dias: [1, 4] }, texto: 'L J' };
+  let r = ctx.sincronizarHabitos([leer, riego]);
+  assert.strictEqual(r.creados, 2); assert.strictEqual(Object.keys(series).length, 2);
+  assert.ok(regla.calls.some((c) => c[0] === 'onlyOnWeekdays' && JSON.stringify(c[1]) === '["MO","TH"]'));
+  r = ctx.sincronizarHabitos([leer, riego]);
+  assert.strictEqual(r.creados, 0); assert.strictEqual(r.iguales, 2);
+  r = ctx.sincronizarHabitos([Object.assign({}, leer, { aviso: '21:30' })]);
+  assert.strictEqual(r.creados, 1); assert.strictEqual(r.borrados, 2); assert.strictEqual(Object.keys(series).length, 1);
+  r = ctx.sincronizarHabitos([]);
+  assert.strictEqual(Object.keys(series).length, 0);
+});
