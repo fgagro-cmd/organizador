@@ -2,14 +2,14 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.3.0';
+  const VERSION_APP = '0.4.0';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
   function db() {
     if (dbp) return dbp;
     dbp = new Promise((ok, mal) => {
-      const r = indexedDB.open('organizador', 2);
+      const r = indexedDB.open('organizador', 3);
       r.onupgradeneeded = () => {
         const d = r.result;
         if (!d.objectStoreNames.contains('tareas')) {
@@ -18,6 +18,11 @@
         }
         if (!d.objectStoreNames.contains('ajustes')) d.createObjectStore('ajustes', { keyPath: 'clave' });
         if (!d.objectStoreNames.contains('categorias')) d.createObjectStore('categorias', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('habitos')) d.createObjectStore('habitos', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('marcas')) {
+          const m = d.createObjectStore('marcas', { keyPath: ['habito', 'fecha'] });
+          m.createIndex('habito', 'habito'); m.createIndex('fecha', 'fecha');
+        }
       };
       r.onsuccess = () => ok(r.result);
       r.onerror = () => mal(r.error);
@@ -51,12 +56,23 @@
         await Promise.all(todas.filter((x) => borrar.some((b) => b.id === x.categoria)).map((x) => pedir(st.put(Object.assign(x, { categoria: 'personal', modificada: new Date().toISOString() })))));
       }
     }),
+    habitos: () => tx('habitos', 'readonly', (t) => pedir(t.objectStore('habitos').getAll())),
+    guardarHabito: (h) => tx('habitos', 'readwrite', (t) => pedir(t.objectStore('habitos').put(h))),
+    borrarHabito: (id) => tx(['habitos', 'marcas'], 'readwrite', async (t) => {
+      await pedir(t.objectStore('habitos').delete(id));
+      const sm = t.objectStore('marcas');
+      const ks = await pedir(sm.index('habito').getAllKeys(id));
+      await Promise.all(ks.map((k) => pedir(sm.delete(k))));
+    }),
+    marcas: () => tx('marcas', 'readonly', (t) => pedir(t.objectStore('marcas').getAll())),
+    guardarMarca: (m) => tx('marcas', 'readwrite', (t) => pedir(t.objectStore('marcas').put(m))),
+    borrarMarca: (habito, fecha) => tx('marcas', 'readwrite', (t) => pedir(t.objectStore('marcas').delete([habito, fecha]))),
     ajuste: (clave) => tx('ajustes', 'readonly', (t) => pedir(t.objectStore('ajustes').get(clave))).then((r) => (r ? r.valor : undefined)),
     fijarAjuste: (clave, valor) => tx('ajustes', 'readwrite', (t) => pedir(t.objectStore('ajustes').put({ clave, valor }))),
   };
 
   // Cada cambio en tareas o categorías deja la copia pendiente de enviar
-  ['guardar', 'borrar', 'guardarCategorias'].forEach((k) => {
+  ['guardar', 'borrar', 'guardarCategorias', 'guardarHabito', 'borrarHabito', 'guardarMarca', 'borrarMarca'].forEach((k) => {
     const f = Datos[k];
     Datos[k] = (...a) => f(...a).then((r) => { marcarCambio(); return r; });
   });
@@ -66,6 +82,7 @@
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
+    habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
     con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
@@ -126,8 +143,21 @@
       const enMes = visibles().filter((t) => t.estado !== 'hecha').filter((t) => t.fecha && t.fecha.slice(0, 7) === E.cal.y + '-' + String(E.cal.m + 1).padStart(2, '0')).length;
       h = '<div class="top-row"><h1>Calendario</h1><button class="icon-btn" type="button" id="btnHoy" aria-label="Ir a hoy">Hoy</button></div>' +
         '<div class="total"><span>Pendientes en ' + MESES_L[E.cal.m] + '</span><strong>' + enMes + '</strong></div>';
+    } else if (E.tab === 'habitos') {
+      const act = habsActivos().filter((x) => enHoy(x, E.marcas, hoy) || marcaDe(x.id, hoy));
+      const hechos = act.filter((x) => { const t = x.frecuencia.tipo; if (t === 'semana' || t === 'mes') { const st = statsHabito(x, E.marcas, hoy); return st.actual && st.actual.cumplido; } return marcaHecha(x, marcaDe(x.id, hoy)) || (marcaDe(x.id, hoy) || {}).estado === 'saltado'; }).length;
+      const sem = cumplimientoHabitos(E.habs, E.marcas, lunesDe(hoy), domingoDe(hoy), hoy);
+      const rm = rangoPeriodo('mes', hoy);
+      const mes = cumplimientoHabitos(E.habs, E.marcas, rm.desde, rm.hasta, hoy);
+      h = '<div class="top-row"><h1>Hábitos</h1></div>' +
+        '<div class="total"><span>Hoy · ' + esc(textoDiaLargo(hoy)) + '</span><strong>' + (act.length ? hechos + '/' + act.length : '—') + '</strong></div>' +
+        '<div class="total sub-total"><span>' + (sem.pct === null && mes.pct === null ? 'Marca tus hábitos para ver cómo vas' : 'Esta semana ' + (sem.pct === null ? '—' : sem.pct + ' %') + ' · este mes ' + (mes.pct === null ? '—' : mes.pct + ' %')) + '</span></div>';
     } else {
-      h = '<div class="top-row"><h1>' + ({ habitos: 'Hábitos', resumen: 'Resumen' })[E.tab] + '</h1></div>';
+      const rt = rachaTareas(porDia(registros()), hoy, E.objetivo);
+      const libres = (E.objetivo.libres || []).map((d) => ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][d - 1]);
+      h = '<div class="top-row"><h1>Resumen</h1><button class="icon-btn txt-btn" type="button" id="btnObj">Objetivo</button></div>' +
+        '<div class="total"><span>Racha: días seguidos con ' + E.objetivo.dia + ' o más tareas</span><strong>' + (rt.racha ? '🔥 ' : '') + rt.racha + '</strong></div>' +
+        '<div class="total sub-total"><span>Mejor racha: ' + rt.mejor + (rt.mejor === 1 ? ' día' : ' días') + (libres.length ? ' · ' + libres.join(' y ') + (libres.length === 1 ? ' libre' : ' libres') : '') + (E.objetivo.vacaciones && E.objetivo.vacaciones.hasta >= hoy ? ' · vacaciones' : '') + '</span></div>';
     }
     $('#top').innerHTML = h;
   }
@@ -243,9 +273,9 @@
 
   function pintarFab() {
     const fab = $('#fab');
-    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario') || !!$('#sheetRoot').innerHTML;
+    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos') || !!$('#sheetRoot').innerHTML;
     const d = E.cal.dia;
-    fab.lastChild.textContent = E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
+    fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
   }
 
   function pintar() {
@@ -253,8 +283,8 @@
     pintarCabecera();
     if (E.tab === 'tareas') pintarTareas();
     else if (E.tab === 'calendario') pintarCalendario();
-    else if (E.tab === 'habitos') pintarProximamente('Aquí irán tus hábitos diarios, semanales y mensuales.<br>Llega en el tramo 4.');
-    else pintarProximamente('Aquí irá el panel de seguimiento: objetivo, racha y gráficos.<br>Llega en el tramo 4.');
+    else if (E.tab === 'habitos') pintarHabitos();
+    else pintarResumen();
     pintarFab();
   }
 
@@ -536,6 +566,329 @@
     };
   }
 
+  /* ---------- S16 Hábitos ---------- */
+  const DIAS_L = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  const habsActivos = () => E.habs.filter((h) => !h.archivado).sort((a, b) => a.orden - b.orden);
+  const marcaDe = (id, dia) => E.marcas.find((m) => m.habito === id && m.fecha === dia);
+  const num = (n) => String(Math.round(n * 100) / 100).replace('.', ',');
+
+  function botonHabito(h, hoy) {
+    const m = marcaDe(h.id, hoy);
+    const st = statsHabito(h, E.marcas, hoy);
+    const t = h.frecuencia.tipo;
+    if (t === 'semana' || t === 'mes') {
+      const a = st.actual || { hechas: 0, necesarias: necesariasDe(h) };
+      const hechoHoy = marcaHecha(h, m);
+      return '<button type="button" class="big' + (a.hechas >= a.necesarias ? '' : ' part') + '" data-hacc="marcar" aria-pressed="' + (a.hechas >= a.necesarias) + '" aria-label="' + esc(h.nombre) + ': ' + a.hechas + ' de ' + a.necesarias + (hechoHoy ? ', hecho hoy' : '') + '">' + a.hechas + '/' + a.necesarias + '</button>';
+    }
+    if (h.medida) {
+      const c = m && m.cantidad != null ? Number(m.cantidad) : 0;
+      const ok = marcaHecha(h, m);
+      return '<button type="button" class="big' + (ok ? '' : c ? ' part' : '') + '" data-hacc="marcar" aria-pressed="' + ok + '" aria-label="' + esc(h.nombre) + ': ' + num(c) + ' de ' + num(h.medida.meta) + ' ' + esc(h.medida.unidad) + '">' + (ok ? '✓' : num(c)) + '</button>';
+    }
+    const est = m ? m.estado : '';
+    const ic = est === 'hecho' ? '✓' : est === 'saltado' ? '—' : est === 'no' ? '✗' : '✓';
+    return '<button type="button" class="big' + (est === 'no' ? ' no' : est === 'saltado' ? ' skip' : '') + '" data-hacc="marcar" aria-pressed="' + (est === 'hecho') + '" aria-label="' + esc(h.nombre) + (est ? ': ' + est : ': sin marcar') + '">' + ic + '</button>';
+  }
+  const necesariasDe = (h) => (h.frecuencia.tipo === 'semana' || h.frecuencia.tipo === 'mes' ? h.frecuencia.veces : 1);
+  function tiraSemana(h, hoy) {
+    const l = lunesDe(hoy);
+    return '<div class="week" role="group" aria-label="Esta semana">' + DIAS_L.map((d, i) => {
+      const dia = sumarDias(l, i);
+      const m = marcaDe(h.id, dia);
+      const ok = marcaHecha(h, m);
+      const cls = ok ? 'ok' : m && m.estado === 'no' ? 'no' : m && m.estado === 'saltado' ? 'skip' : '';
+      const futuro = dia > hoy || dia < h.inicio;
+      const noToca = DIARIOS_T.indexOf(h.frecuencia.tipo) > -1 && !tocaDia(h, dia);
+      const txt = ok ? '✓' : cls === 'no' ? '✗' : cls === 'skip' ? '—' : m && m.cantidad ? num(m.cantidad) : noToca ? '' : '·';
+      return '<span>' + d + '<button type="button" class="' + cls + (dia === hoy ? ' today' : '') + (noToca ? ' nt' : '') + '" data-hacc="dia" data-dia="' + dia + '"' + (futuro ? ' disabled' : '') + ' aria-label="' + esc(textoDiaLargo(dia)) + ': ' + (cls || (noToca ? 'no toca' : 'sin marcar')) + '">' + txt + '</button></span>';
+    }).join('') + '</div>';
+  }
+  const DIARIOS_T = ['diaria', 'dias', 'cadaN'];
+  function tarjetaHabito(h, hoy) {
+    const c = catDe(h.categoria);
+    const st = statsHabito(h, E.marcas, hoy);
+    const t = h.frecuencia.tipo;
+    const unidadR = DIARIOS_T.indexOf(t) > -1 ? '' : t === 'semana' ? (st.racha === 1 ? ' semana' : ' semanas') : (st.racha === 1 ? ' mes' : ' meses');
+    const sub = ['<span>' + esc(textoFrecuencia(h.frecuencia)) + '</span>'];
+    if (st.racha) sub.push('<span>🔥 ' + st.racha + unidadR + '</span>');
+    if (st.total >= 3) sub.push('<span>fuerza ' + st.fuerza + ' %</span>');
+    if (h.medida) { const m = marcaDe(h.id, hoy); sub.push('<span>' + num(m && m.cantidad ? m.cantidad : 0) + ' de ' + num(h.medida.meta) + ' ' + esc(h.medida.unidad) + '</span>'); }
+    if (h.aviso) sub.push('<span>🔔 ' + esc(h.aviso) + '</span>');
+    return '<li class="hab c-' + c.color + '" data-hab="' + esc(h.id) + '"><div class="main"><button type="button" class="name" data-hacc="abrir">' + esc(h.icono + ' ' + h.nombre) + '</button><div class="sub">' + sub.join('') + '</div></div>' +
+      botonHabito(h, hoy) + (t === 'mes' || t === 'diames' ? '' : tiraSemana(h, hoy)) + '</li>';
+  }
+  function pintarHabitos() {
+    const hoy = hoyIso();
+    const act = habsActivos();
+    const filtros = [['hoy', 'Hoy'], ['diarios', 'Diarios'], ['semanales', 'Semanales'], ['mensuales', 'Mensuales'], ['archivados', 'Archivados']];
+    let h = '<nav class="chips" aria-label="Filtrar hábitos">' + filtros.filter((f) => f[0] !== 'archivados' || E.habs.some((x) => x.archivado)).map((f) => '<button type="button" class="chip" data-hfiltro="' + f[0] + '" aria-pressed="' + (E.habFiltro === f[0]) + '">' + f[1] + '</button>').join('') + '</nav>';
+    const grupos = [['diarios', 'Diarios'], ['semanales', 'Semanales · semana del ' + deIso(lunesDe(hoy)).getDate() + ' al ' + deIso(domingoDe(hoy)).getDate()], ['mensuales', 'Mensuales · ' + MESES_L[deIso(hoy).getMonth()]]];
+    let lista = E.habFiltro === 'archivados' ? E.habs.filter((x) => x.archivado) : act;
+    if (E.habFiltro === 'hoy') lista = lista.filter((x) => enHoy(x, E.marcas, hoy) || marcaDe(x.id, hoy));
+    let hay = false;
+    if (E.habFiltro === 'archivados') {
+      if (lista.length) { hay = true; h += '<ul class="list">' + lista.map((x) => '<li class="hab archivado c-' + catDe(x.categoria).color + '" data-hab="' + esc(x.id) + '"><div class="main"><button type="button" class="name" data-hacc="abrir">' + esc(x.icono + ' ' + x.nombre) + '</button><div class="sub"><span>archivado</span></div></div></li>').join('') + '</ul>'; }
+    } else {
+      grupos.forEach((g) => {
+        if (E.habFiltro !== 'hoy' && E.habFiltro !== g[0]) return;
+        const l = lista.filter((x) => grupoHabito(x) === g[0]);
+        if (!l.length) return;
+        hay = true;
+        h += '<h2 class="day">' + esc(g[1]) + ' <span>' + l.length + '</span></h2><ul class="list">' + l.map((x) => tarjetaHabito(x, hoy)).join('') + '</ul>';
+      });
+    }
+    if (!hay) h += '<div class="empty">' + (E.habs.length ? (E.habFiltro === 'hoy' ? 'Hoy no te toca ningún hábito más. 🎉' : 'No hay hábitos aquí.') : 'Aún no hay hábitos.<br>Toca <b>+ Hábito</b> para crear el primero: leer, caminar, revisar riegos…') + '</div>';
+    else h += '<p class="hint hab-hint">Toca el botón para marcarlo; mantenlo pulsado para saltar, marcar «no» o apuntar una cantidad. Los días de la tira también se pueden tocar.</p>';
+    $('#view').innerHTML = h;
+  }
+
+  async function ponerMarca(h, dia, estado, cantidad, nota) {
+    const ahora = ahoraIso();
+    if (!estado) { await Datos.borrarMarca(h.id, dia); }
+    else await Datos.guardarMarca({ habito: h.id, fecha: dia, estado, cantidad: cantidad == null ? null : cantidad, nota: nota || '', modificada: ahora });
+    E.marcas = await Datos.marcas();
+    pintar();
+  }
+  async function tocarHabito(h, dia, largo) {
+    const m = marcaDe(h.id, dia);
+    if (largo || h.medida) { abrirMarca(h, dia); return; }
+    const t = h.frecuencia.tipo;
+    if (dia !== hoyIso() || t === 'semana' || t === 'mes') {
+      // tira de días: vacío → hecho → no → saltado → vacío (en semanales y mensuales: hecho ↔ vacío)
+      const sig = t === 'semana' || t === 'mes' ? (m ? null : 'hecho') : !m ? 'hecho' : m.estado === 'hecho' ? 'no' : m.estado === 'no' ? 'saltado' : null;
+      await ponerMarca(h, dia, sig);
+      return;
+    }
+    const antes = m ? Object.assign({}, m) : null;
+    await ponerMarca(h, dia, m && m.estado === 'hecho' ? null : 'hecho');
+    if (!antes || antes.estado !== 'hecho') {
+      const st = statsHabito(h, E.marcas, dia);
+      toast(st.racha > 1 ? '🔥 ' + st.racha + ' seguidos: ' + corto(h.nombre, 22) : 'Hecho: ' + corto(h.nombre, 28), { texto: 'Deshacer', fn: async () => { if (antes) await Datos.guardarMarca(antes); else await Datos.borrarMarca(h.id, dia); E.marcas = await Datos.marcas(); pintar(); } });
+    }
+  }
+  function abrirMarca(h, dia) {
+    const m = marcaDe(h.id, dia) || {};
+    const c = catDe(h.categoria);
+    abrirHojaBase('<section class="sheet c-' + c.color + '" role="dialog" aria-modal="true" aria-labelledby="mkTit"><header><h2 id="mkTit">' + esc(h.icono + ' ' + h.nombre) + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><p class="hint">' + esc((dia === hoyIso() ? 'Hoy, ' : '') + textoDiaLargo(dia) + ' de ' + MESES_L[deIso(dia).getMonth()]) + '</p>' +
+      (h.medida ? '<label class="fld"><span>Cantidad (' + esc('meta: ' + num(h.medida.meta) + ' ' + h.medida.unidad) + ')</span><div class="qty"><button type="button" class="mini" data-q="-1" aria-label="Menos">−</button><input type="number" id="mkCant" inputmode="decimal" step="any" min="0" value="' + (m.cantidad != null ? m.cantidad : '') + '"><button type="button" class="mini" data-q="1" aria-label="Más">+</button></div></label>' : '') +
+      '<div class="grid3 mk-ops"><button type="button" class="opt" data-mk="hecho" aria-pressed="' + (m.estado === 'hecho') + '">✓ Hecho</button><button type="button" class="opt" data-mk="no" aria-pressed="' + (m.estado === 'no') + '">✗ No</button><button type="button" class="opt" data-mk="saltado" aria-pressed="' + (m.estado === 'saltado') + '">— Saltar</button></div>' +
+      '<p class="hint">«Saltar» es para días que no cuentan (viaje, enfermedad): no rompe la racha.</p>' +
+      '<label class="fld"><span>Nota (opcional)</span><input type="text" id="mkNota" maxlength="200" value="' + esc(m.nota || '') + '"></label>' +
+      '<div class="actions two"><button type="button" class="btn" id="mkQuitar"' + (m.estado ? '' : ' disabled') + '>Quitar marca</button><button type="button" class="btn primary" id="mkOk">Guardar</button></div></div></section>');
+    let estado = m.estado || (h.medida ? null : 'hecho');
+    const ops = $('.mk-ops');
+    ops.onclick = (e) => { const b = e.target.closest('[data-mk]'); if (!b) return; estado = b.dataset.mk; ops.querySelectorAll('[data-mk]').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); };
+    if (h.medida) {
+      const paso = h.medida.meta >= 20 ? 5 : h.medida.meta >= 5 ? 1 : 0.5;
+      $('.qty').onclick = (e) => { const b = e.target.closest('[data-q]'); if (!b) return; const i = $('#mkCant'); i.value = Math.max(0, Math.round(((Number(i.value) || 0) + Number(b.dataset.q) * paso) * 100) / 100); };
+      setTimeout(() => $('#mkCant').focus(), 50);
+    }
+    $('#mkQuitar').onclick = async () => { cerrarHoja(); await ponerMarca(h, dia, null); };
+    $('#mkOk').onclick = async () => {
+      let cant = null;
+      if (h.medida) { const v = $('#mkCant').value; cant = v === '' ? null : Math.max(0, Number(String(v).replace(',', '.')) || 0); if (!estado || estado === 'hecho') estado = cant != null && cant >= h.medida.meta ? 'hecho' : cant ? 'parcial' : estado; }
+      if (!estado) { toast('Elige Hecho, No o Saltar' + (h.medida ? ', o apunta una cantidad' : '')); return; }
+      cerrarHoja();
+      await ponerMarca(h, dia, estado, cant, $('#mkNota') ? $('#mkNota').value.trim() : '');
+    };
+  }
+
+  /* ---------- S17 Detalle de hábito ---------- */
+  function abrirHabito(id, mes) {
+    const h = E.habs.find((x) => x.id === id);
+    if (!h) return;
+    const hoy = hoyIso();
+    const c = catDe(h.categoria);
+    const st = statsHabito(h, E.marcas, hoy);
+    const u = ultimos(h, E.marcas, hoy);
+    const ref = mes || hoy.slice(0, 7);
+    const y = Number(ref.slice(0, 4)), m = Number(ref.slice(5, 7)) - 1;
+    const g = rejillaMes(y, m);
+    const unidad = DIARIOS_T.indexOf(h.frecuencia.tipo) > -1 ? (st.racha === 1 ? 'día' : 'días') : h.frecuencia.tipo === 'semana' ? (st.racha === 1 ? 'semana' : 'semanas') : (st.racha === 1 ? 'mes' : 'meses');
+    abrirHojaBase('<section class="sheet c-' + c.color + '" role="dialog" aria-modal="true" aria-labelledby="hbTit"><header><h2 id="hbTit">' + esc(h.icono + ' ' + h.nombre) + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><p class="hint">' + esc(textoFrecuencia(h.frecuencia) + (h.medida ? ' · meta ' + num(h.medida.meta) + ' ' + h.medida.unidad : '') + (h.aviso ? ' · aviso ' + h.aviso : '') + ' · desde el ' + h.inicio.split('-').reverse().join('/')) + '</p>' +
+      '<div class="kpis"><div class="kpi"><div class="lbl">Racha</div><div class="val">🔥 ' + st.racha + ' <small>' + unidad + '</small></div><div class="dif">mejor: ' + st.mejor + '</div></div>' +
+      '<div class="kpi"><div class="lbl">Fuerza del hábito</div><div class="val">' + st.fuerza + '<small>%</small></div><div class="strength"><i style="width:' + st.fuerza + '%"></i></div></div>' +
+      '<div class="kpi"><div class="lbl">Últimos ' + (u.unidad === 'días' ? '30 días' : u.unidad === 'semanas' ? '4 semanas' : '3 meses') + '</div><div class="val">' + u.hechos + '<small>/' + u.posibles + '</small></div><div class="dif">' + (u.saltados ? u.saltados + ' saltados' : '&nbsp;') + '</div></div>' +
+      '<div class="kpi"><div class="lbl">Desde que empezó</div><div class="val">' + st.total + '</div><div class="dif">' + (st.total === 1 ? 'vez' : 'veces') + '</div></div></div>' +
+      '<div class="card"><div class="cal-head"><button type="button" data-hmes="-1" aria-label="Mes anterior">‹</button><span>' + MESES_L[m] + ' ' + y + '</span><button type="button" data-hmes="1" aria-label="Mes siguiente">›</button></div><div class="mcal">' +
+      DIAS_L.map((d) => '<span class="wd">' + d + '</span>').join('') +
+      g.map((d) => {
+        if (d.slice(0, 7) !== ref) return '<span></span>';
+        const mk = marcaDe(h.id, d);
+        const ok = marcaHecha(h, mk);
+        const cls = d > hoy || d < h.inicio ? 'fut' : ok ? 'ok' : mk && mk.estado === 'no' ? 'no' : mk && mk.estado === 'saltado' ? 'skip' : (DIARIOS_T.indexOf(h.frecuencia.tipo) > -1 && tocaDia(h, d) && d < hoy) ? 'miss' : '';
+        return '<button type="button" class="' + cls + '" data-hdia="' + d + '"' + (d > hoy || d < h.inicio ? ' disabled' : '') + '>' + deIso(d).getDate() + '</button>';
+      }).join('') + '</div><p class="hint">Toca un día para marcarlo o corregirlo.</p></div>' +
+      '<div class="actions two"><button type="button" class="btn" id="hbArch">' + (h.archivado ? 'Reactivar' : 'Archivar') + '</button><button type="button" class="btn primary" id="hbEdit">Editar</button></div></div></section>');
+    $('#sheetRoot').querySelector('.mcal').onclick = async (e) => {
+      const b = e.target.closest('[data-hdia]'); if (!b || b.disabled) return;
+      if (h.medida) { abrirMarca(h, b.dataset.hdia); return; }
+      const mk = marcaDe(h.id, b.dataset.hdia);
+      const sig = !mk ? 'hecho' : mk.estado === 'hecho' ? 'no' : mk.estado === 'no' ? 'saltado' : null;
+      await ponerMarca(h, b.dataset.hdia, sig);
+      abrirHabito(id, ref);
+    };
+    $('#sheetRoot').querySelectorAll('[data-hmes]').forEach((b) => { b.onclick = () => { let mm = m + Number(b.dataset.hmes), yy = y; if (mm < 0) { mm = 11; yy--; } if (mm > 11) { mm = 0; yy++; } abrirHabito(id, yy + '-' + String(mm + 1).padStart(2, '0')); }; });
+    $('#hbEdit').onclick = () => editarHabito(id);
+    $('#hbArch').onclick = async () => { h.archivado = !h.archivado; h.modificado = ahoraIso(); await Datos.guardarHabito(h); E.habs = await Datos.habitos(); cerrarHoja(); pintar(); toast(h.archivado ? 'Archivado: su historia se conserva' : 'Reactivado'); };
+  }
+
+  function editarHabito(id) {
+    const h0 = id ? E.habs.find((x) => x.id === id) : null;
+    const f = h0 ? JSON.parse(JSON.stringify(h0)) : { nombre: '', icono: '✅', categoria: 'personal', frecuencia: { tipo: 'diaria' }, medida: null, aviso: null, inicio: hoyIso() };
+    const tipos = [['diaria', 'Cada día'], ['dias', 'Días concretos'], ['semana', 'X veces / semana'], ['mes', 'X veces / mes'], ['diames', 'Un día al mes'], ['cadaN', 'Cada N días']];
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="heTit"><header><h2 id="heTit">' + (h0 ? 'Editar hábito' : 'Nuevo hábito') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<form class="sheet-body" id="heForm" novalidate>' +
+      '<div class="he-top"><label class="fld"><span>Icono</span><input type="text" id="heIco" maxlength="4" value="' + esc(f.icono) + '" class="cat-ico"></label><label class="fld" id="heNomF"><span>Hábito</span><input type="text" id="heNom" maxlength="80" value="' + esc(f.nombre) + '" placeholder="Leer 20 minutos" autocomplete="off"><div class="msg" id="heNomMsg" hidden></div></label></div>' +
+      '<fieldset class="fld"><legend>Categoría</legend><div class="chips wrap" id="heCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
+      '<fieldset class="fld"><legend>Frecuencia</legend><div class="grid3" id="heTipo">' + tipos.map((t) => '<button type="button" class="opt" data-v="' + t[0] + '" aria-pressed="' + (f.frecuencia.tipo === t[0]) + '">' + t[1] + '</button>').join('') + '</div><div id="heFreqMas"></div></fieldset>' +
+      '<fieldset class="fld"><legend>Cómo se marca</legend><div class="seg" id="heMed"><button type="button" data-v="si" aria-pressed="' + !f.medida + '">Sí / no</button><button type="button" data-v="cant" aria-pressed="' + !!f.medida + '">Cantidad</button></div><div id="heMedMas"></div></fieldset>' +
+      '<fieldset class="fld"><legend>Aviso en Google Calendar (opcional)</legend><div class="grid2"><button type="button" class="opt" id="heSinAviso" aria-pressed="' + !f.aviso + '">Sin aviso</button><input type="time" id="heAviso" value="' + esc(f.aviso || '') + '" aria-label="Hora del aviso"></div><p class="hint" style="margin-top:8px">Va al calendario «Hábitos», aparte del tuyo.</p></fieldset>' +
+      (h0 ? '' : '<label class="fld"><span>Empieza</span><input type="date" id="heIni" value="' + esc(f.inicio) + '"></label>') +
+      '<div class="actions' + (h0 ? ' two' : '') + '">' + (h0 ? '<button type="button" class="btn danger" id="heBorrar">Borrar</button>' : '') + '<button type="submit" class="btn primary" id="heOk">Guardar</button></div></form></section>');
+    function pintaFreq() {
+      const fr = f.frecuencia;
+      let h = '';
+      if (fr.tipo === 'dias') { const ds = fr.dias || [1, 2, 3, 4, 5]; fr.dias = ds; h = '<div class="weekdays" id="heDias" style="margin-top:10px">' + DIAS_L.map((d, i) => '<button type="button" class="opt" data-d="' + (i + 1) + '" aria-pressed="' + (ds.indexOf(i + 1) > -1) + '">' + d + '</button>').join('') + '</div>'; }
+      if (fr.tipo === 'semana' || fr.tipo === 'mes') { fr.veces = fr.veces || (fr.tipo === 'semana' ? 3 : 2); h = '<div class="rep-n" style="margin-top:10px"><input type="number" id="heVeces" min="1" max="' + (fr.tipo === 'semana' ? 7 : 31) + '" value="' + fr.veces + '" aria-label="Veces"><span>veces ' + (fr.tipo === 'semana' ? 'por semana (lunes a domingo)' : 'al mes') + '</span></div>'; }
+      if (fr.tipo === 'diames') { fr.dia = fr.dia || 1; h = '<div class="rep-n" style="margin-top:10px"><span>El día</span><input type="number" id="heDia" min="1" max="31" value="' + fr.dia + '" aria-label="Día del mes"><span>de cada mes</span></div>'; }
+      if (fr.tipo === 'cadaN') { fr.n = fr.n || 2; h = '<div class="rep-n" style="margin-top:10px"><span>Cada</span><input type="number" id="heN" min="2" max="60" value="' + fr.n + '" aria-label="Cada cuántos días"><span>días</span></div>'; }
+      $('#heFreqMas').innerHTML = h;
+      const bind = (sel, k) => { const el = $(sel); if (el) el.oninput = (e) => { fr[k] = parseInt(e.target.value, 10) || ''; }; };
+      bind('#heVeces', 'veces'); bind('#heDia', 'dia'); bind('#heN', 'n');
+      if ($('#heDias')) $('#heDias').onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; const d = Number(b.dataset.d); let ds = fr.dias.slice(); if (ds.indexOf(d) > -1) { if (ds.length > 1) ds = ds.filter((x) => x !== d); } else ds.push(d); fr.dias = ds.sort(); pintaFreq(); };
+    }
+    function pintaMed() {
+      $('#heMedMas').innerHTML = f.medida ? '<div class="grid2" style="margin-top:10px"><label class="fld"><span>Meta</span><input type="number" id="heMeta" min="0" step="any" inputmode="decimal" value="' + esc(f.medida.meta || '') + '"></label><label class="fld"><span>Unidad</span><input type="text" id="heUni" maxlength="12" value="' + esc(f.medida.unidad || '') + '" placeholder="L, min, km…"></label></div>' : '';
+      if (f.medida) { $('#heMeta').oninput = (e) => { f.medida.meta = Number(String(e.target.value).replace(',', '.')) || ''; }; $('#heUni').oninput = (e) => { f.medida.unidad = e.target.value; }; }
+    }
+    pintaFreq(); pintaMed();
+    const sel = (cont, v) => cont.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    $('#heCat').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.categoria = b.dataset.v; sel($('#heCat'), f.categoria); } };
+    $('#heTipo').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.frecuencia = { tipo: b.dataset.v }; sel($('#heTipo'), b.dataset.v); pintaFreq(); } };
+    $('#heMed').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; f.medida = b.dataset.v === 'cant' ? (f.medida || { meta: '', unidad: '' }) : null; sel($('#heMed'), b.dataset.v); pintaMed(); };
+    $('#heSinAviso').onclick = () => { f.aviso = null; $('#heAviso').value = ''; $('#heSinAviso').setAttribute('aria-pressed', 'true'); };
+    $('#heAviso').onchange = (e) => { f.aviso = e.target.value || null; $('#heSinAviso').setAttribute('aria-pressed', String(!f.aviso)); };
+    if (h0) {
+      const bb = $('#heBorrar');
+      bb.onclick = async () => {
+        if (!bb.classList.contains('armed')) { bb.classList.add('armed'); bb.textContent = 'Toca otra vez: borra también su historia'; return; }
+        await Datos.borrarHabito(h0.id); E.habs = await Datos.habitos(); E.marcas = await Datos.marcas(); cerrarHoja(); pintar(); toast('Hábito borrado. Si solo querías pararlo, mejor «Archivar».');
+      };
+    }
+    $('#heForm').onsubmit = async (e) => {
+      e.preventDefault();
+      f.nombre = $('#heNom').value; f.icono = $('#heIco').value;
+      if ($('#heIni')) f.inicio = $('#heIni').value || hoyIso();
+      if (f.medida && !(Number(f.medida.meta) > 0)) { toast('Pon una meta mayor que 0, o elige «Sí / no»'); return; }
+      const v = validarHabito(f);
+      if (!v.ok) { $('#heNomF').classList.add('err'); const mm = $('#heNomMsg'); mm.textContent = v.error; mm.hidden = false; $('#heNom').focus(); return; }
+      const ahora = ahoraIso();
+      const nuevo = h0 ? Object.assign({}, h0, v.habito, { modificado: ahora })
+        : Object.assign({ id: nuevoId('ha'), archivado: false, orden: E.habs.length, inicio: /^\d{4}-\d{2}-\d{2}$/.test(f.inicio) ? f.inicio : hoyIso(), creado: ahora, modificado: ahora }, v.habito);
+      await Datos.guardarHabito(nuevo);
+      E.habs = await Datos.habitos();
+      cerrarHoja(); pintar();
+      toast(h0 ? 'Hábito guardado' : 'Hábito creado: ' + textoFrecuencia(nuevo.frecuencia));
+    };
+    setTimeout(() => { if (!h0) $('#heNom').focus(); }, 50);
+  }
+
+  /* ---------- S15 Resumen ---------- */
+  function registros() { return hechasTodas(E.tareas, E.org.hechas); }
+  function pintarResumen() {
+    const hoy = hoyIso();
+    const v = E.res.vista;
+    const obj = E.objetivo;
+    const regs = registros();
+    const r = rangoPeriodo(v, hoy);
+    const enP = contarEn(regs, r.desde, r.hasta);
+    const antes = contarEn(regs, r.antes[0], r.antes[1]);
+    const meta = objetivoPeriodo(v, r, obj, hoy);
+    const pct = meta ? Math.min(100, Math.round(enP.length / meta * 100)) : 0;
+    const conPlazo = enP.filter((x) => x.enPlazo !== null && x.enPlazo !== undefined);
+    const plazo = conPlazo.length ? Math.round(conPlazo.filter((x) => x.enPlazo).length / conPlazo.length * 100) : null;
+    const pend = visibles().filter((t) => t.estado !== 'hecha');
+    const atras = pend.filter((t) => t.fecha && t.fecha < hoy);
+    const masVieja = atras.reduce((a, t) => (!a || t.fecha < a ? t.fecha : a), null);
+    const hab = cumplimientoHabitos(E.habs, E.marcas, r.desde, r.hasta, hoy);
+    const dif = enP.length - antes.length;
+    const nomAntes = { dia: 'ayer', semana: 'la semana pasada', mes: 'el mes pasado', año: 'el año pasado' }[v];
+    const nomP = { dia: 'hoy', semana: 'esta semana', mes: 'este mes', año: 'este año' }[v];
+    let h = '<div class="seg" role="group" aria-label="Periodo">' + [['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes'], ['año', 'Año']].map((x) => '<button type="button" data-rvista="' + x[0] + '" aria-pressed="' + (v === x[0]) + '">' + x[1] + '</button>').join('') + '</div>';
+    h += '<div class="card goal"><div class="ring" style="--p:' + pct + '"><b>' + enP.length + '</b></div><div class="txt"><b>' + enP.length + (meta ? ' de ' + meta : '') + ' tareas ' + nomP + '</b>' +
+      '<span>Objetivo: ' + obj.dia + ' al día · ' + obj.semana + ' a la semana</span>' +
+      (v !== 'dia' ? '<span>Hoy: ' + contarEn(regs, hoy, hoy).length + (esLibre(hoy, obj) ? ' (día libre)' : ' de ' + obj.dia) + '</span>' : (esLibre(hoy, obj) ? '<span>Hoy es día libre</span>' : '<span>' + (enP.length >= obj.dia ? '¡Objetivo cumplido!' : 'Te faltan ' + (obj.dia - enP.length)) + '</span>')) +
+      '</div></div>';
+    h += '<div class="kpis">' +
+      '<div class="kpi"><div class="lbl">Hechas</div><div class="val">' + enP.length + '</div><div class="dif' + (dif > 0 ? ' up' : '') + '">' + (dif === 0 ? 'igual que ' + nomAntes : (dif > 0 ? '▲ ' + dif + ' más que ' : '▼ ' + (-dif) + ' menos que ') + nomAntes) + '</div></div>' +
+      '<div class="kpi"><div class="lbl">En plazo</div><div class="val">' + (plazo === null ? '—' : plazo + '<small>%</small>') + '</div><div class="dif">' + (conPlazo.length ? conPlazo.filter((x) => x.enPlazo).length + ' de ' + conPlazo.length + ' con fecha' : 'sin tareas con fecha') + '</div></div>' +
+      '<div class="kpi"><div class="lbl">Atrasadas ahora</div><div class="val' + (atras.length ? ' neg' : '') + '">' + atras.length + '</div><div class="dif">' + (masVieja ? 'la más vieja: ' + Math.round((deIso(hoy) - deIso(masVieja)) / 864e5) + ' días' : 'ninguna') + '</div></div>' +
+      '<div class="kpi"><div class="lbl">Hábitos</div><div class="val">' + (hab.pct === null ? '—' : hab.pct + '<small>%</small>') + '</div><div class="dif">' + (hab.posibles ? hab.hechos + ' de ' + hab.posibles + ' cumplidos' : E.habs.length ? 'aún sin periodos cerrados' : 'sin hábitos') + '</div></div></div>';
+    // Barras
+    const bs = barras(v, regs, hoy);
+    const metaBarra = v === 'año' ? 0 : obj.dia;
+    const max = Math.max(1, metaBarra, ...bs.map((b) => b.total));
+    const catsUsadas = [];
+    bs.forEach((b) => Object.keys(b.porCat).forEach((c) => { if (catsUsadas.indexOf(c) < 0) catsUsadas.push(c); }));
+    const titBar = { dia: 'Últimos 7 días', semana: 'Esta semana, por día', mes: MESES_L[deIso(hoy).getMonth()] + ', por día', año: deIso(hoy).getFullYear() + ', por mes' }[v];
+    h += '<div class="card"><h3>' + esc(titBar) + (metaBarra ? ' <span>línea = ' + metaBarra + ' al día</span>' : '') + '</h3>' +
+      '<div class="bars' + (bs.length > 12 ? ' dense' : '') + '" style="--n:' + bs.length + '">' + (metaBarra ? '<div class="goal-line" style="bottom:' + (metaBarra / max * 100) + '%"></div>' : '') +
+      bs.map((b) => '<div class="col' + (b.desde === hoy ? ' hoy' : '') + '" title="' + esc(b.etiqueta + ': ' + b.total) + '">' + catsOrden().map((c) => b.porCat[c.id] ? '<i class="c-' + c.color + '" style="height:' + (b.porCat[c.id] / max * 100) + '%"></i>' : '').join('') + '</div>').join('') + '</div>' +
+      '<div class="bars-x' + (bs.length > 12 ? ' dense' : '') + '" style="--n:' + bs.length + '">' + bs.map((b, i) => '<span>' + (bs.length > 12 && i % 5 && i !== bs.length - 1 ? '' : esc(b.etiqueta)) + (bs.length <= 12 ? '<br><b>' + b.total + '</b>' : '') + '</span>').join('') + '</div>' +
+      (catsUsadas.length ? '<div class="legend">' + catsOrden().filter((c) => catsUsadas.indexOf(c.id) > -1).map((c) => '<span class="c-' + c.color + '">' + esc(c.nombre) + '</span>').join('') + '</div>' : '<p class="hint">Aún no hay tareas hechas en este periodo.</p>') + '</div>';
+    // Por categoría
+    const porCat = catsOrden().map((c) => ({ c, hechas: enP.filter((x) => x.categoria === c.id).length, pend: pend.filter((t) => t.categoria === c.id).length })).filter((x) => x.hechas || x.pend);
+    if (porCat.length) {
+      const tope = Math.max(...porCat.map((x) => x.hechas + x.pend));
+      h += '<div class="card"><h3>Por categoría <span>hechas ' + nomP + ' / pendientes</span></h3>' + porCat.map((x) => '<div class="hbar c-' + x.c.color + '"><span>' + esc(x.c.icono + ' ' + x.c.nombre) + '</span><div class="track"><i style="width:' + (x.hechas / tope * 100) + '%"></i><i class="p" style="width:' + (x.pend / tope * 100) + '%"></i></div><span class="n">' + x.hechas + ' / ' + x.pend + '</span></div>').join('') + '</div>';
+    }
+    // De dónde vienen
+    if (enP.length) {
+      const fuentes = [['propia', '✍️ Apuntadas aquí', 'personal'], ['asesor', '🌿 Asesor', 'asesor'], ['fincas', '🍋 Gestión fincas', 'fincas'], ['agro', '🚜 AgroServicios', 'servicios']].map((x) => ({ n: enP.filter((r) => r.origen === x[0]).length, et: x[1], col: catDe(x[2]).color })).filter((x) => x.n);
+      const tope = Math.max(...fuentes.map((x) => x.n));
+      h += '<div class="card"><h3>De dónde vienen <span>' + nomP + '</span></h3>' + fuentes.map((x) => '<div class="hbar c-' + x.col + '"><span>' + esc(x.et) + '</span><div class="track"><i style="width:' + (x.n / tope * 100) + '%"></i></div><span class="n">' + x.n + '</span></div>').join('') +
+        (E.con.url ? '' : '<p class="hint">Conecta la hoja «Organizador» para contar también lo que cierras en tus apps.</p>') + '</div>';
+    }
+    // Mejores días
+    const md = mejoresDias(regs, hoy);
+    if (md.some((x) => x > 0)) {
+      const tope = Math.max(...md);
+      const DL = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+      h += '<div class="card"><h3>Tus mejores días <span>últimas 8 semanas</span></h3>' + md.map((x, i) => '<div class="hbar"><span>' + DL[i] + '</span><div class="track"><i style="width:' + (x / tope * 100) + '%;--c:var(--accent)"></i></div><span class="n">' + num(x) + '</span></div>').join('') + '<p class="hint">Media de tareas hechas cada día de la semana.</p></div>';
+    }
+    // Mapa del año
+    const cuenta = porDia(regs);
+    const fin = domingoDe(hoy), ini = sumarDias(lunesDe(hoy), -52 * 7);
+    let celdas = '';
+    for (let d = ini; d <= fin; d = sumarDias(d, 1)) { const n = cuenta[d] || 0; celdas += '<i class="' + (d > hoy ? 'fut' : n >= 6 ? 'l3' : n >= 3 ? 'l2' : n >= 1 ? 'l1' : '') + '" title="' + d + ': ' + n + '"></i>'; }
+    h += '<div class="card"><h3>Último año <span>tareas hechas por día</span></h3><div class="heat" role="img" aria-label="Mapa de tareas hechas en el último año">' + celdas + '</div>' +
+      '<div class="legend heat-leg"><span style="--c:var(--chip)">0</span><span style="--c:var(--accent-soft)">1-2</span><span class="l2c">3-5</span><span style="--c:var(--accent)">6 o más</span></div></div>';
+    $('#view').innerHTML = h;
+    const heat = $('.heat'); if (heat) heat.scrollLeft = heat.scrollWidth;
+  }
+  function abrirObjetivo() {
+    const o = JSON.parse(JSON.stringify(E.objetivo));
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="obTit"><header><h2 id="obTit">Objetivo y racha</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header><div class="sheet-body">' +
+      '<div class="grid2"><label class="fld"><span>Tareas al día</span><input type="number" id="obDia" min="0" max="50" value="' + o.dia + '"></label><label class="fld"><span>Tareas a la semana</span><input type="number" id="obSem" min="0" max="300" value="' + o.semana + '"></label></div>' +
+      '<p class="hint">La racha cuenta los días seguidos en que llegas al objetivo diario. Pon 0 para no usar objetivo.</p>' +
+      '<fieldset class="fld"><legend>Días libres (no rompen la racha)</legend><div class="weekdays" id="obLib">' + DIAS_L.map((d, i) => '<button type="button" class="opt" data-d="' + (i + 1) + '" aria-pressed="' + ((o.libres || []).indexOf(i + 1) > -1) + '">' + d + '</button>').join('') + '</div></fieldset>' +
+      '<fieldset class="fld"><legend>Vacaciones (tampoco rompen la racha)</legend><div class="grid2"><label class="fld"><span>Desde</span><input type="date" id="obVd" value="' + esc(o.vacaciones && o.vacaciones.desde || '') + '"></label><label class="fld"><span>Hasta</span><input type="date" id="obVh" value="' + esc(o.vacaciones && o.vacaciones.hasta || '') + '"></label></div></fieldset>' +
+      '<div class="actions"><button type="button" class="btn primary" id="obOk">Guardar</button></div></div></section>');
+    $('#obLib').onclick = (e) => { const b = e.target.closest('[data-d]'); if (!b) return; const d = Number(b.dataset.d); o.libres = (o.libres || []).indexOf(d) > -1 ? o.libres.filter((x) => x !== d) : (o.libres || []).concat(d).sort(); b.setAttribute('aria-pressed', String(o.libres.indexOf(d) > -1)); };
+    $('#obOk').onclick = async () => {
+      o.dia = Math.max(0, Math.min(50, parseInt($('#obDia').value, 10) || 0));
+      o.semana = Math.max(0, Math.min(300, parseInt($('#obSem').value, 10) || 0));
+      const vd = $('#obVd').value, vh = $('#obVh').value;
+      o.vacaciones = vd ? { desde: vd, hasta: vh && vh >= vd ? vh : vd } : null;
+      E.objetivo = o; await Datos.fijarAjuste('objetivo', o); marcarCambio();
+      cerrarHoja(); pintar(); toast('Objetivo guardado');
+    };
+  }
+
   /* ---------- Conexión con la hoja «Organizador» (tramo 3) ---------- */
   async function llamar(accion, extra, url, clave) {
     const u = url || E.con.url, k = clave || E.con.clave;
@@ -568,8 +921,11 @@
     if (!navigator.onLine) { E.con.error = ''; pintarCabecera(); return; }
     E.con.enviando = true; pintarCabecera();
     try {
-      const estado = JSON.stringify({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso(), tareas: E.tareas, categorias: E.cats });
-      const r = await llamar('sincronizar', { tablas: tablasCopia(E.tareas, E.cats), estado, cal: calendarioCopia(E.tareas, E.cats) });
+      const estado = JSON.stringify({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso(), tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, objetivo: E.objetivo });
+      const hoy = hoyIso();
+      const tablas = tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy));
+      const calHabitos = E.habs.filter((x) => !x.archivado && x.aviso).map((x) => ({ id: x.id, nombre: x.nombre, icono: x.icono, aviso: x.aviso, inicio: x.inicio > hoy ? x.inicio : hoy, frecuencia: x.frecuencia, texto: textoFrecuencia(x.frecuencia) }));
+      const r = await llamar('sincronizar', { tablas, estado, cal: calendarioCopia(E.tareas, E.cats), calHabitos });
       E.con.copia = r.fecha || ahoraIso(); E.con.pendiente = false; E.con.error = '';
       E.con.cal = r.calendario || null;
       if (r.calendario && r.calendario.ok === false) E.con.error = 'Calendar: ' + r.calendario.error;
@@ -579,6 +935,16 @@
     } finally {
       E.con.enviando = false; pintarCabecera();
     }
+  }
+
+  function tablasHabitos(hoy) {
+    const nombre = (id) => { const h = E.habs.find((x) => x.id === id); return h ? h.nombre : id; };
+    return [
+      { nombre: 'Hábitos', cabecera: ['Orden', 'Icono', 'Hábito', 'Categoría', 'Frecuencia', 'Meta', 'Aviso', 'Racha', 'Mejor racha', 'Fuerza %', 'Veces', 'Empieza', 'Archivado', 'ID hábito'],
+        filas: E.habs.slice().sort((a, b) => a.orden - b.orden).map((x) => { const st = statsHabito(x, E.marcas, hoy); return [String(x.orden + 1), x.icono, x.nombre, catDe(x.categoria).nombre, textoFrecuencia(x.frecuencia), x.medida ? x.medida.meta + ' ' + x.medida.unidad : '', x.aviso || '', String(st.racha), String(st.mejor), String(st.fuerza), String(st.total), x.inicio, x.archivado ? 'Sí' : 'No', x.id]; }), fechas: [11] },
+      { nombre: 'Marcas de hábitos', cabecera: ['Fecha', 'Hábito', 'Estado', 'Cantidad', 'Nota', 'ID hábito'],
+        filas: E.marcas.slice().sort((a, b) => (a.fecha < b.fecha ? 1 : -1)).map((m) => [m.fecha, nombre(m.habito), m.estado, m.cantidad == null ? '' : String(m.cantidad).replace('.', ','), m.nota || '', m.habito]), fechas: [0] },
+    ];
   }
 
   let ultimaLectura = 0;
@@ -674,7 +1040,8 @@
           const r = await llamar('estado');
           const est = JSON.parse(r.estado);
           if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas)) throw new Error('la copia no es del Organizador');
-          await tx(['tareas', 'categorias'], 'readwrite', async (t) => {
+          await tx(['tareas', 'categorias', 'habitos', 'marcas'], 'readwrite', async (t) => {
+            if (Array.isArray(est.habitos)) { const sh = t.objectStore('habitos'), sm = t.objectStore('marcas'); await pedir(sh.clear()); await pedir(sm.clear()); await Promise.all(est.habitos.map((x) => pedir(sh.put(x))).concat((est.marcas || []).map((x) => pedir(sm.put(x))))); }
             const st = t.objectStore('tareas'), sc = t.objectStore('categorias');
             await pedir(st.clear());
             const cs = Array.isArray(est.categorias) && est.categorias.length ? est.categorias : null;
@@ -682,9 +1049,11 @@
             await Promise.all(est.tareas.map((x) => pedir(st.put(x))).concat((cs || []).map((c) => pedir(sc.put(c)))));
           });
           E.cats = await Datos.categorias();
+          E.habs = await Datos.habitos(); E.marcas = await Datos.marcas();
+          if (est.objetivo) { E.objetivo = Object.assign({}, OBJETIVO_DEF, est.objetivo); await Datos.fijarAjuste('objetivo', E.objetivo); }
           E.con.pendiente = false; await Datos.fijarAjuste('pendiente', false);
           cerrarHoja(); await recargar();
-          toast('Restauradas ' + est.tareas.length + ' tareas (copia del ' + cuando(r.fecha) + ')');
+          toast('Restauradas ' + est.tareas.length + ' tareas' + (est.habitos ? ' y ' + est.habitos.length + ' hábitos' : '') + ' (copia del ' + cuando(r.fecha) + ')');
         } catch (err) { br.disabled = false; br.textContent = 'Restaurar desde la hoja'; br.classList.remove('armed'); toast('No se pudo restaurar: ' + err.message); }
       };
     }
@@ -697,14 +1066,30 @@
     pintar();
     window.scrollTo(0, 0);
   });
-  $('#fab').addEventListener('click', () => abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined));
+  $('#fab').addEventListener('click', () => { if (E.tab === 'habitos') editarHabito(null); else abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); });
   $('#top').addEventListener('click', (e) => {
     if (e.target.closest('#btnCats')) abrirCategorias();
+    if (e.target.closest('#btnObj')) abrirObjetivo();
     if (e.target.closest('#btnAjustes') || e.target.closest('[data-ir=ajustes]')) abrirAjustes();
     if (e.target.closest('[data-ir=leer]')) { leerOrganizacion(true); if (E.con.pendiente || E.con.error) enviar(); }
     if (e.target.closest('#btnHoy')) { const h = hoyIso(); E.cal.dia = h; E.cal.y = deIso(h).getFullYear(); E.cal.m = deIso(h).getMonth(); pintar(); }
   });
+  let largoHecho = false, largoTs = 0;
   $('#view').addEventListener('click', (e) => {
+    const hf = e.target.closest('[data-hfiltro]');
+    if (hf) { E.habFiltro = hf.dataset.hfiltro; pintar(); return; }
+    const rv = e.target.closest('[data-rvista]');
+    if (rv) { E.res.vista = rv.dataset.rvista; pintar(); Datos.fijarAjuste('vistaResumen', E.res.vista).catch(() => {}); return; }
+    const ha = e.target.closest('[data-hacc]');
+    if (ha) {
+      if (largoHecho) { largoHecho = false; if (Date.now() - largoTs < 1000 && ha.dataset.hacc === 'marcar') return; }
+      const h = E.habs.find((x) => x.id === ha.closest('[data-hab]').dataset.hab);
+      if (!h) return;
+      if (ha.dataset.hacc === 'abrir') abrirHabito(h.id);
+      else if (ha.dataset.hacc === 'marcar') tocarHabito(h, hoyIso(), false);
+      else if (ha.dataset.hacc === 'dia') tocarHabito(h, ha.dataset.dia, false);
+      return;
+    }
     const fl = e.target.closest('[data-filtro]');
     if (fl) { E.filtro = fl.dataset.filtro; pintar(); Datos.fijarAjuste('filtro', E.filtro).catch(() => {}); return; }
     if (e.target.closest('[data-plegar]')) { E.plegadas.hechas = !E.plegadas.hechas; pintar(); return; }
@@ -734,6 +1119,15 @@
     else if (acc.dataset.acc === 'star') destacar(id);
     else if (acc.dataset.acc === 'abrir') { if (id.indexOf('org-') === 0) abrirOrg(id); else abrirTarea(id); }
   });
+  // Mantener pulsado el botón de un hábito: saltar, «no» o cantidad
+  let largoT = null;
+  $('#view').addEventListener('pointerdown', (e) => {
+    const b = e.target.closest('[data-hacc=marcar]'); if (!b) return;
+    largoHecho = false;
+    largoT = setTimeout(() => { largoHecho = true; largoTs = Date.now(); const h = E.habs.find((x) => x.id === b.closest('[data-hab]').dataset.hab); if (h) { if (navigator.vibrate) navigator.vibrate(20); abrirMarca(h, hoyIso()); } }, 500);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('#view').addEventListener(ev, () => clearTimeout(largoT)));
+  $('#view').addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hacc=marcar]')) e.preventDefault(); });
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };
   document.addEventListener('visibilitychange', () => {
@@ -760,6 +1154,10 @@
       E.con.copia = (await Datos.ajuste('copia')) || null;
       const cache = await Datos.ajuste('organizacion');
       if (cache && E.con.url) aplicarLectura(cache);
+      E.habs = await Datos.habitos();
+      E.marcas = await Datos.marcas();
+      const ob = await Datos.ajuste('objetivo'); if (ob) E.objetivo = Object.assign({}, OBJETIVO_DEF, ob);
+      const vr = await Datos.ajuste('vistaResumen'); if (vr) E.res.vista = vr;
       const f = await Datos.ajuste('filtro');
       if (f && (f === 'todas' || f === 'hoy' || E.cats.some((c) => c.id === f && !c.oculta))) E.filtro = f;
       await recargar();

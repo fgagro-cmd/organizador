@@ -59,8 +59,8 @@ with sync_playwright() as p:
     # Persistencia
     pg.reload(); pg.wait_for_timeout(400); total=pg.locator('.row').count()
     # Pestañas stub
-    for t in ['habitos','resumen']:
-        pg.click('[data-tab=%s]'%t); expect(pg.locator('.empty')).to_be_visible(); expect(pg.locator('#fab')).to_be_hidden()
+    pg.click('[data-tab=habitos]'); expect(pg.locator('.empty')).to_contain_text('Aún no hay hábitos'); expect(pg.locator('#fab')).to_contain_text('Hábito')
+    pg.click('[data-tab=resumen]'); expect(pg.locator('.goal')).to_be_visible(); expect(pg.locator('#fab')).to_be_hidden()
     pg.click('[data-tab=tareas]')
     # Teclado: tab hasta el primer check y Enter
     # Escritorio y oscuro

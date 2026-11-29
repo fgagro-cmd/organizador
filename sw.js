@@ -1,7 +1,7 @@
 /* Organizador · service worker: abre sin conexión. Sube VERSION en cada cambio. */
-const VERSION = 'v0.3.0';
+const VERSION = 'v0.4.0';
 const CACHE = 'organizador-' + VERSION;
-const FICHEROS = ['./', 'index.html', 'tokens.css', 'components.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
+const FICHEROS = ['./', 'index.html', 'tokens.css', 'components.css', 'logic.js', 'seguimiento.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FICHEROS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('organizador-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

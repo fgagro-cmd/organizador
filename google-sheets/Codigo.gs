@@ -6,6 +6,8 @@
  *    Tareas hechas  -> tareas propias terminadas (Hecha, Semana prevista, En plazo), con las columnas que entiende la Vista única
  *    Subtareas      -> pasos de cada tarea
  *    Categorías     -> tus categorías
+ *    Hábitos        -> tus hábitos con su racha, fuerza y veces
+ *    Marcas de hábitos -> lo que marcaste cada día (hecho, no, saltado, cantidad)
  *    _copia         -> copia completa para restaurar la app (oculta; no tocar)
  *    La hoja es un espejo: la app reescribe estas pestañas en cada envío. No escribas dentro.
  *
@@ -17,6 +19,10 @@
  *    con hora, un evento de 30 min a esa hora; sin hora, un evento de todo el día. Con el aviso que elijas.
  *    Manda la app: lo que cambies a mano en Calendar se rehace en el siguiente envío.
  *    Permiso: ejecuta una vez «autorizar» desde el editor (▶).
+ *
+ * 4) Los hábitos con aviso van al calendario «Hábitos» (aparte del tuyo) como evento repetitivo a su hora,
+ *    con aviso a la hora. Cada día, días concretos o un día al mes se repiten así; «X veces por semana/mes»
+ *    y «cada N días» llevan aviso diario (o cada N días). Al quitar el aviso o archivar el hábito, se borra.
  */
 
 const CLAVE = 'CAMBIA-ESTA-CLAVE'; // la misma que escribes en la app (⚙ Ajustes → Conexión)
@@ -27,7 +33,8 @@ const HOJAS = {
 };
 const DIAS_HECHAS = 400; // cuántos días atrás se leen las tareas hechas de cada app (para el Resumen)
 
-const PERMITIDAS = ['Tareas', 'Tareas hechas', 'Subtareas', 'Categorías'];
+const PERMITIDAS = ['Tareas', 'Tareas hechas', 'Subtareas', 'Categorías', 'Hábitos', 'Marcas de hábitos'];
+const CAL_HABITOS = 'Hábitos';
 const CAL_NOMBRE = 'Tareas';
 const COPIA = '_copia';
 const COLOR = '#1f6f43';
@@ -102,6 +109,10 @@ function sincronizar(req) {
   if (Array.isArray(req.cal)) {
     try { out.calendario = sincronizarCalendario(req.cal); }
     catch (err) { out.calendario = { ok: false, error: String((err && err.message) || err) }; }
+  }
+  if (Array.isArray(req.calHabitos)) {
+    try { out.habitos = sincronizarHabitos(req.calHabitos); }
+    catch (err) { out.habitos = { ok: false, error: String((err && err.message) || err) }; }
   }
   return out;
 }
@@ -256,9 +267,66 @@ function sincronizarCalendario(tareas) {
   return { ok: true, eventos: Object.keys(quiero).length, creados: creados, cambiados: cambiados, borrados: borrados };
 }
 
+/* ---------- 4) Calendario «Hábitos» ---------- */
+function calendarioHabitos() {
+  const propios = CalendarApp.getCalendarsByName(CAL_HABITOS).filter(function (c) { return c.isOwnedByMe(); });
+  if (propios.length) return propios[0];
+  const c = CalendarApp.createCalendar(CAL_HABITOS, { timeZone: Session.getScriptTimeZone(), summary: 'Avisos de hábitos de la app Organizador (los escribe la app; no edites aquí)' });
+  c.setColor(CalendarApp.Color.PALE_BLUE.toString());
+  return c;
+}
+
+function reglaHabito(h) {
+  const f = h.frecuencia || {};
+  const r = CalendarApp.newRecurrence();
+  const W = [null, CalendarApp.Weekday.MONDAY, CalendarApp.Weekday.TUESDAY, CalendarApp.Weekday.WEDNESDAY, CalendarApp.Weekday.THURSDAY, CalendarApp.Weekday.FRIDAY, CalendarApp.Weekday.SATURDAY, CalendarApp.Weekday.SUNDAY];
+  if (f.tipo === 'dias') return r.addWeeklyRule().onlyOnWeekdays((f.dias || []).map(function (d) { return W[d]; }));
+  if (f.tipo === 'diames') {
+    // El día 29, 30 o 31 no existe en todos los meses: se avisa el último día de esos meses
+    return f.dia > 28 ? r.addMonthlyRule().onlyOnMonthDay(-1) : r.addMonthlyRule().onlyOnMonthDay(f.dia);
+  }
+  if (f.tipo === 'cadaN') return r.addDailyRule().interval(Math.max(2, f.n || 2));
+  return r.addDailyRule(); // cada día, X por semana, X al mes
+}
+
+/* Guarda en las propiedades del script qué serie de Calendar es de cada hábito, con una firma de su configuración. */
+function sincronizarHabitos(habitos) {
+  const props = PropertiesService.getScriptProperties();
+  const mapa = JSON.parse(props.getProperty('seriesHabitos') || '{}');
+  const tz = Session.getScriptTimeZone();
+  let cal = null;
+  const calendario = function () { return cal || (cal = calendarioHabitos()); };
+  let creados = 0, borrados = 0, iguales = 0;
+  const borrar = function (id) {
+    const x = mapa[id];
+    if (!x) return;
+    try { const se = calendario().getEventSeriesById(x.serie); if (se) se.deleteEventSeries(); } catch (e) { /* ya no existe */ }
+    delete mapa[id]; borrados++;
+  };
+  const quiero = {};
+  habitos.forEach(function (h) {
+    if (!h || !h.id || !h.aviso) return;
+    quiero[h.id] = true;
+    const firma = JSON.stringify([h.nombre, h.icono, h.aviso, h.frecuencia, h.inicio]);
+    if (mapa[h.id] && mapa[h.id].firma === firma) { iguales++; return; }
+    borrar(h.id);
+    const ini = Utilities.parseDate(h.inicio + ' ' + h.aviso, tz, 'yyyy-MM-dd HH:mm');
+    const se = calendario().createEventSeries((h.icono ? h.icono + ' ' : '') + h.nombre, ini, new Date(ini.getTime() + 15 * 60000), reglaHabito(h),
+      { description: 'Hábito: ' + (h.texto || '') + '\nMárcalo en la app Organizador.\nEscrito por el Organizador. No lo cambies aquí: manda la app.\n[ha:' + h.id + ']' });
+    se.removeAllReminders();
+    se.addPopupReminder(0);
+    mapa[h.id] = { serie: se.getId(), firma: firma };
+    creados++;
+  });
+  Object.keys(mapa).forEach(function (id) { if (!quiero[id]) borrar(id); });
+  props.setProperty('seriesHabitos', JSON.stringify(mapa));
+  return { ok: true, habitos: Object.keys(quiero).length, creados: creados, borrados: borrados, iguales: iguales };
+}
+
 /* Ejecútala una vez desde el editor (▶): da los permisos, crea el calendario «Tareas» y comprueba que puede leer tus tres hojas. */
 function autorizar() {
   Logger.log('Calendario listo: ' + calendarioTareas().getName());
+  Logger.log('Calendario listo: ' + calendarioHabitos().getName());
   const r = leerOrganizacion();
   Object.keys(r.fuentes).forEach(function (k) {
     const f = r.fuentes[k];
