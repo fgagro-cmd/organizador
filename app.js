@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.4.0';
+  const VERSION_APP = '0.4.1';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -95,7 +95,7 @@
   const catsOrden = () => E.cats.slice().sort((a, b) => a.orden - b.orden);
   const catsVisibles = () => catsOrden().filter((c) => !c.oculta);
   function catDe(id) { return E.cats.find((c) => c.id === id) || E.cats.find((c) => c.id === 'personal') || { id: 'personal', nombre: 'Personal', icono: '🙋', color: 'personal' }; }
-  const visibles = () => E.tareas.concat(E.org.pendientes);
+  const visibles = () => E.tareas.concat(E.org.pendientes, E.org.hechas);
   const hora = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const cuando = (iso) => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; const f = iso.slice(0, 10) === new Date().toISOString().slice(0, 10) || hoyIso(d) === hoyIso() ? '' : d.getDate() + '/' + (d.getMonth() + 1) + ' '; return f + hora(iso); };
   const corto = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
@@ -163,7 +163,19 @@
   }
 
   /* ---------- Fila de tarea ---------- */
+  function filaOrgHecha(t) {
+    const c = catDe(t.categoria);
+    const o = ORIGENES[t.origen];
+    const sub = ['<span class="pill src">✓ cerrada en ' + esc(o.corto) + '</span>'];
+    if (t.enPlazo === false) sub.push('<span class="pill late">fuera de plazo</span>');
+    sub.push('<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>');
+    if (t.detalle) sub.push('<span>' + esc(t.detalle) + '</span>');
+    return '<li class="row org done prio-' + t.prioridad.toLowerCase() + ' c-' + c.color + '" data-id="' + esc(t.id) + '">' +
+      '<span class="check" role="img" aria-checked="true" aria-label="Hecha en ' + esc(o.nombre) + '"></span>' +
+      '<div class="main"><button class="name" type="button" data-acc="abrir">' + esc(t.titulo) + '</button><div class="sub">' + sub.join('') + '</div></div></li>';
+  }
   function filaOrg(t, hoy, opts) {
+    if (t.estado === 'hecha') return filaOrgHecha(t);
     const c = catDe(t.categoria);
     const o = ORIGENES[t.origen];
     const atrasada = t.fecha && t.fecha < hoy;
@@ -954,7 +966,7 @@
     E.org.leyendo = true; E.org.error = ''; if (E.tab === 'tareas') pintarCabecera();
     try {
       const r = await llamar('organizacion');
-      aplicarLectura(r);
+      aplicarLectura(r, !manual);
       await Datos.fijarAjuste('organizacion', r);
       ultimaLectura = Date.now();
       if (manual) { const n = E.org.pendientes.length; toast('Organización al día: ' + n + (n === 1 ? ' tarea pendiente' : ' tareas pendientes')); }
@@ -964,8 +976,13 @@
       E.org.leyendo = false; pintar();
     }
   }
-  function aplicarLectura(r) {
+  function aplicarLectura(r, avisar) {
     const l = leerLectura(r);
+    if (avisar && E.org.leida) {
+      const antes = {}; E.org.hechas.forEach((x) => { antes[x.id] = 1; });
+      const nuevas = l.hechas.filter((x) => !antes[x.id]);
+      if (nuevas.length) setTimeout(() => toast(nuevas.length === 1 ? '✓ «' + corto(nuevas[0].titulo, 24) + '» cerrada en ' + ORIGENES[nuevas[0].origen].corto : '✓ ' + nuevas.length + ' tareas cerradas en tus apps cuentan como hechas'), 300);
+    }
     E.org.pendientes = l.pendientes; E.org.hechas = l.hechas; E.org.fuentes = l.fuentes; E.org.leida = r && r.leida || null;
     const malas = Object.keys(l.fuentes).filter((k) => !l.fuentes[k].ok && l.fuentes[k].error !== 'sin configurar');
     E.org.error = malas.length ? 'no se pudo leer ' + malas.map((k) => ORIGENES[k].nombre).join(', ') : '';
@@ -973,15 +990,21 @@
 
   /* ---------- Ficha de una tarea de Organización ---------- */
   function abrirOrg(id) {
-    const t = E.org.pendientes.find((x) => x.id === id);
+    const t = E.org.pendientes.concat(E.org.hechas).find((x) => x.id === id);
     if (!t) return;
     const o = ORIGENES[t.origen];
     const c = catDe(t.categoria);
-    const filas = [['Viene de', o.nombre], ['Tipo', t.tipo], ['Cuándo', t.fecha ? textoLimiteOrg(t, hoyIso()) + (t.semanal ? ' (hasta el domingo ' + deIso(t.fecha).getDate() + ')' : '') : 'sin fecha'],
+    const hecha = t.estado === 'hecha';
+    const fechaTxt = (f) => f ? textoDiaLargo(f) + ' de ' + MESES_L[deIso(f).getMonth()] : '';
+    const filas = [['Viene de', o.nombre], ['Tipo', t.tipo],
+      hecha ? ['Hecha', fechaTxt(t.hecha)] : ['Cuándo', t.fecha ? textoLimiteOrg(t, hoyIso()) + (t.semanal ? ' (hasta el domingo ' + deIso(t.fecha).getDate() + ')' : '') : 'sin fecha'],
+      hecha ? ['Prevista', t.prevista ? 'semana hasta el ' + fechaTxt(t.prevista) : ''] : ['', ''],
+      hecha ? ['En plazo', t.enPlazo === null ? '' : t.enPlazo ? 'Sí' : 'No'] : ['', ''],
+      hecha && t.horasReales ? ['Horas reales', String(t.horasReales).replace('.', ',') + ' h'] : ['', ''],
       ['Prioridad', t.prioridad], ['Dónde', t.detalle], ['Horas previstas', t.horas ? String(t.horas).replace('.', ',') + ' h' : ''], ['Quién', t.quien], ['Apuntada', t.apuntada ? t.apuntada.split('-').reverse().join('/') : '']].filter((x) => x[1]);
     abrirHojaBase('<section class="sheet c-' + c.color + '" role="dialog" aria-modal="true" aria-labelledby="orgTit"><header><h2 id="orgTit">' + esc(t.titulo) + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
       '<div class="sheet-body"><div class="box">' + filas.map((f) => '<div><span>' + esc(f[0]) + '</span><b>' + esc(f[1]) + '</b></div>').join('') + '</div>' +
-      '<p class="hint">Esta tarea es de ' + esc(o.nombre) + '. Se cierra allí y desaparece de aquí en la siguiente lectura.</p>' +
+      '<p class="hint">' + (hecha ? 'Cerrada en ' + esc(o.nombre) + ': cuenta como hecha aquí y en el Resumen.' : 'Esta tarea es de ' + esc(o.nombre) + '. Al cerrarla allí pasa aquí a hechas en la siguiente lectura.') + '</p>' +
       '<div class="actions"><a class="btn primary btn-link" href="' + esc(o.url) + '" target="_blank" rel="noopener">Abrir ' + esc(o.nombre) + ' ↗</a></div></div></section>');
     setTimeout(() => { const x = $('.sheet .x'); if (x) x.focus(); }, 50);
   }
@@ -1117,7 +1140,7 @@
     const id = acc.closest('[data-id]').dataset.id;
     if (acc.dataset.acc === 'check') completar(id);
     else if (acc.dataset.acc === 'star') destacar(id);
-    else if (acc.dataset.acc === 'abrir') { if (id.indexOf('org-') === 0) abrirOrg(id); else abrirTarea(id); }
+    else if (acc.dataset.acc === 'abrir') { if (id.indexOf('org') === 0) abrirOrg(id); else abrirTarea(id); }
   });
   // Mantener pulsado el botón de un hábito: saltar, «no» o cantidad
   let largoT = null;

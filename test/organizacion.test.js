@@ -24,6 +24,14 @@ test('filas de Organización → tareas de solo lectura', () => {
   const f = r.pendientes.find((t) => t.origen === 'fincas');
   assert.strictEqual(f.horas, 2); assert.strictEqual(f.prioridad, 'Alta'); assert.strictEqual(f.detalle, 'Finca Sur');
   assert.strictEqual(r.hechas.length, 1); assert.strictEqual(r.hechas[0].enPlazo, true);
+  const h = r.hechas[0];
+  assert.strictEqual(h.estado, 'hecha'); assert.strictEqual(h.id, 'orgh-asesor-ta-0'); assert.strictEqual(h.fecha, '2026-11-20');
+  assert.strictEqual(h.titulo, 'Visita · Finca Norte'); assert.strictEqual(h.prevista, '2026-11-22');
+  // cerrada hoy → sale en «Hechas hoy»; otro día no sale en la lista pero sí en el calendario de ese día
+  assert.strictEqual(L.agrupar(r.hechas, '2026-11-20', 'todas').hechas.length, 1);
+  assert.strictEqual(L.agrupar(r.hechas, '2026-11-21', 'todas').hechas.length, 0);
+  assert.strictEqual(L.tareasDelDia(r.hechas, '2026-11-20').length, 1);
+  assert.strictEqual(L.contadores(r.hechas, '2026-11-20').todas, 0);
   assert.strictEqual(r.fuentes.agro.ok, false);
 });
 
