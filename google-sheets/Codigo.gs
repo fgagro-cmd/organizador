@@ -1,6 +1,10 @@
 /**
  * Organizador · receptor para Google Sheets
  *
+ * 0) Desde el Organizador 0.5.0, la pestaña oculta _copia es la COPIA COMÚN de todos tus aparatos (móvil, tablet, PC):
+ *    cada aparato la baja («bajar»), la junta con lo suyo y, si hay algo nuevo, la sube («subir») con el número
+ *    de revisión con que la bajó. Si otro aparato subió entretanto, se le devuelve la copia nueva para que vuelva a juntar.
+ *
  * 1) Recibe de la app el estado completo y lo refleja en estas pestañas:
  *    Tareas         -> tareas propias pendientes
  *    Tareas hechas  -> tareas propias terminadas (Hecha, Semana prevista, En plazo), con las columnas que entiende la Vista única
@@ -38,6 +42,7 @@ const CAL_HABITOS = 'Hábitos';
 const CAL_NOMBRE = 'Tareas';
 const COPIA = '_copia';
 const COLOR = '#1f6f43';
+const VERSION_MINIMA = '0.5.0'; // las apps más antiguas no pueden subir (pisarían la copia común)
 const PRIO_ICONO = { Alta: '🔴', Media: '🟠', Baja: '🟢' };
 
 function doGet() {
@@ -51,10 +56,14 @@ function doPost(e) {
   try {
     if (req.accion === 'ping') return salida({ ok: true, hojas: hojasConfiguradas() });
     if (req.accion === 'organizacion') return salida(leerOrganizacion());
-    if (req.accion === 'estado' || req.accion === 'sincronizar') {
+    if (req.accion === 'sincronizar') return salida({ ok: false, error: 'Actualiza el Organizador a la versión ' + VERSION_MINIMA + ': ciérralo y ábrelo con conexión' });
+    if (req.accion === 'estado' || req.accion === 'bajar' || req.accion === 'subir') {
       const lock = LockService.getScriptLock();
       lock.waitLock(25000);
-      try { return salida(req.accion === 'estado' ? leerEstado() : sincronizar(req)); } finally { lock.releaseLock(); }
+      try {
+        if (req.accion === 'subir') return salida(subir(req));
+        return salida(leerEstado());
+      } finally { lock.releaseLock(); }
     }
     return salida({ ok: false, error: 'accion desconocida' });
   } catch (err) {
@@ -98,13 +107,36 @@ function escribirTabla(t) {
   return filas.length;
 }
 
-function sincronizar(req) {
+function versionMenor(a, b) {
+  const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+  for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+  return false;
+}
+
+function revisionActual() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(COPIA);
+  if (!sh) return 0;
+  return Number(sh.getRange(1, 3).getValue()) || 0;
+}
+
+/* Sube la copia común solo si el aparato juntó con la última revisión; si no, le devuelve la nueva. */
+function subir(req) {
+  if (versionMenor(req.version, VERSION_MINIMA)) return { ok: false, error: 'Actualiza el Organizador a la versión ' + VERSION_MINIMA + ': ciérralo y ábrelo con conexión' };
+  const rev = revisionActual();
+  if (Number(req.rev || 0) !== rev) {
+    const e = leerEstado();
+    return { ok: false, conflicto: true, rev: rev, estado: e.ok ? e.estado : '', fecha: e.fecha || '' };
+  }
+  return sincronizar(req, rev + 1);
+}
+
+function sincronizar(req, rev) {
   const tablas = (req.tablas || []).filter(function (t) { return t && PERMITIDAS.indexOf(t.nombre) > -1 && Array.isArray(t.cabecera); });
   const res = {};
   tablas.forEach(function (t) { res[t.nombre] = escribirTabla(t); });
   const fecha = new Date().toISOString();
-  if (typeof req.estado === 'string' && req.estado.length) guardarCopia(req.estado, fecha);
-  const out = { ok: true, filas: res, fecha: fecha };
+  if (typeof req.estado === 'string' && req.estado.length) guardarCopia(req.estado, fecha, rev);
+  const out = { ok: true, filas: res, fecha: fecha, rev: rev };
   // El calendario va el último y aparte: si falla (por ejemplo, falta el permiso), la hoja ya está guardada
   if (Array.isArray(req.cal)) {
     try { out.calendario = sincronizarCalendario(req.cal); }
@@ -117,10 +149,10 @@ function sincronizar(req) {
   return out;
 }
 
-function guardarCopia(estado, fecha) {
+function guardarCopia(estado, fecha, rev) {
   const sh = hoja(COPIA);
   sh.clear();
-  sh.getRange(1, 1, 1, 2).setValues([['Copia automática del Organizador (no editar ni borrar)', fecha]]);
+  sh.getRange(1, 1, 1, 3).setValues([['Copia común del Organizador (no editar ni borrar)', fecha, rev || 0]]);
   const trozos = [];
   for (let i = 0; i < estado.length; i += 40000) trozos.push([estado.substr(i, 40000)]);
   if (trozos.length) {
@@ -133,11 +165,11 @@ function guardarCopia(estado, fecha) {
 
 function leerEstado() {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(COPIA);
-  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'sin copia' };
+  if (!sh || sh.getLastRow() < 2) return { ok: true, estado: '', rev: 0, fecha: '' }; // hoja nueva: todavía sin copia
   const n = sh.getLastRow() - 1;
   const trozos = sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); });
   const f = sh.getRange(1, 2).getValue();
-  return { ok: true, estado: trozos.join(''), fecha: f instanceof Date ? f.toISOString() : String(f) };
+  return { ok: true, estado: trozos.join(''), rev: Number(sh.getRange(1, 3).getValue()) || 0, fecha: esFecha(f) ? f.toISOString() : String(f || '') };
 }
 
 /* ---------- 2) Leer Organización de tus apps (solo lectura) ---------- */

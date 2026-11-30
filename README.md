@@ -1,8 +1,8 @@
 # Organizador
 
-App para el móvil Android que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
+App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.4.0 (los 4 tramos).
+Versión 0.5.0.
 
 ## Qué hace ya
 - **Tareas**:
@@ -43,6 +43,18 @@ Versión 0.4.0 (los 4 tramos).
   - Por categoría, de qué app vienen, tus mejores días y mapa del último año.
   - Cuentan también las tareas que cierras en Asesor, Gestión fincas y AgroServicios.
 
+- **Varios aparatos (0.5.0)**:
+  - La hoja «Organizador» es la copia común del móvil, la tablet y el PC. En todos se puede anotar.
+  - Cada aparato baja la copia, la junta con lo suyo registro a registro (tareas, categorías, hábitos, marcas de cada día y objetivo) y sube el resultado con un número de revisión.
+  - Si un mismo dato se cambió en dos sitios, gana el cambio más reciente. Los borrados también viajan.
+  - Se junta al abrir la app, al volver a ella, al recuperar la conexión, 2,5 s después de cada cambio y cada 3 minutos con la app a la vista.
+- **Pantalla ancha** (desde 760 px):
+  - Pestañas en una columna a la izquierda.
+  - Fichas y formularios en un panel a la derecha (Esc lo cierra).
+  - Desde 1024 px: Tareas con el calendario del mes al lado, y Hábitos y Resumen a dos columnas.
+- **Teclado**: **N** nueva tarea · **H** nuevo hábito · **/** buscar · **1-4** pestañas · **Esc** cerrar.
+- **Buscar** (🔍 o **/**): en tus tareas, también las hechas, y en las de tus apps.
+
 ## Datos
 Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El repositorio es público y **no lleva datos**: la dirección y la clave del script van solo en el móvil y en tu hoja, y los ID de tus otras hojas solo en el script.
 
@@ -62,6 +74,18 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
    - Implementar y copia la dirección, que termina en `/exec`.
 6. En la app: ⚙ → pega la dirección y la clave → «Probar y activar».
 
+### Otro aparato (tablet u PC)
+1. Abre `https://fgagro-cmd.github.io/organizador/`. En el PC, con Chrome: menú ⋮ → «Instalar Organizador». En la tablet: «Añadir a la pantalla de inicio».
+2. ⚙ → la **misma dirección y clave** → «Probar y activar». Se carga con lo de la hoja.
+
+### Paso a la 0.5.0 (varios aparatos)
+1. Pega el nuevo `Codigo.gs`, conservando tu `CLAVE` y tus `HOJAS`.
+2. Publica una nueva versión de la implementación.
+3. **Primero el móvil**: abre el Organizador con conexión. Ciérralo y vuélvelo a abrir hasta ver «Organizador 0.5.0» al final de ⚙.
+   - Debe poner «☁ al día».
+   - Una app anterior a la 0.5.0 ya no puede subir: la hoja le pide que se actualice.
+4. Después, la tablet y el PC (apartado anterior).
+
 Cuando cambie `Codigo.gs`:
 1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
@@ -76,4 +100,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py` y `tramo3.py` (Playwright). El tramo 3 usa un falso script de Google.
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py` y `aparatos.py` (Playwright).
+  - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
+  - `aparatos.py` prueba un móvil y un PC a la vez.

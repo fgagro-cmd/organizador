@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.4.1';
+  const VERSION_APP = '0.5.0';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -71,19 +71,34 @@
     fijarAjuste: (clave, valor) => tx('ajustes', 'readwrite', (t) => pedir(t.objectStore('ajustes').put({ clave, valor }))),
   };
 
-  // Cada cambio en tareas o categorías deja la copia pendiente de enviar
-  ['guardar', 'borrar', 'guardarCategorias', 'guardarHabito', 'borrarHabito', 'guardarMarca', 'borrarMarca'].forEach((k) => {
-    const f = Datos[k];
-    Datos[k] = (...a) => f(...a).then((r) => { marcarCambio(); return r; });
-  });
+  // Versiones «crudas» (sin sello ni aviso de cambio): para cargar la copia común y las categorías de fábrica
+  const Crudo = Object.assign({}, Datos);
+  // Cada cambio lleva la hora en que se hizo (para juntar entre aparatos: gana el más reciente),
+  // los borrados dejan su marca y todo deja la copia pendiente de juntar.
+  const sellar = (x, campo) => Object.assign(x, { [campo]: new Date().toISOString() });
+  function anotarBorrado(clave) { E.borrados[clave] = new Date().toISOString(); Crudo.fijarAjuste('borrados', E.borrados).catch(() => {}); }
+  function quitarBorrado(clave) { if (E.borrados[clave]) { delete E.borrados[clave]; Crudo.fijarAjuste('borrados', E.borrados).catch(() => {}); } }
+  Datos.guardar = (...ts) => { ts.forEach((t) => { sellar(t, 'modificada'); quitarBorrado('t|' + t.id); }); return Crudo.guardar(...ts).then((r) => { marcarCambio(); return r; }); };
+  Datos.borrar = (...ids) => { ids.forEach((id) => anotarBorrado('t|' + id)); return Crudo.borrar(...ids).then((r) => { marcarCambio(); return r; }); };
+  Datos.guardarCategorias = (cs, borrar) => {
+    const antes = {}; E.cats.forEach((c) => { antes[c.id] = JSON.stringify(Object.assign({}, c, { modificada: '' })); });
+    cs.forEach((c) => { if (antes[c.id] !== JSON.stringify(Object.assign({}, c, { modificada: '' }))) { sellar(c, 'modificada'); quitarBorrado('c|' + c.id); } });
+    (borrar || []).forEach((b) => anotarBorrado('c|' + b.id));
+    // (las tareas que pasan a Personal ya salen con su hora de cambio de guardarCategorias)
+    return Crudo.guardarCategorias(cs, borrar).then((r) => { marcarCambio(); return r; });
+  };
+  Datos.guardarHabito = (h) => { sellar(h, 'modificado'); quitarBorrado('h|' + h.id); return Crudo.guardarHabito(h).then((r) => { marcarCambio(); return r; }); };
+  Datos.borrarHabito = (id) => { anotarBorrado('h|' + id); E.marcas.filter((m) => m.habito === id).forEach((m) => anotarBorrado('m|' + id + '|' + m.fecha)); return Crudo.borrarHabito(id).then((r) => { marcarCambio(); return r; }); };
+  Datos.guardarMarca = (m) => { sellar(m, 'modificada'); quitarBorrado('m|' + m.habito + '|' + m.fecha); return Crudo.guardarMarca(m).then((r) => { marcarCambio(); return r; }); };
+  Datos.borrarMarca = (h, f) => { anotarBorrado('m|' + h + '|' + f); return Crudo.borrarMarca(h, f).then((r) => { marcarCambio(); return r; }); };
 
   /* ---------- Estado y utilidades ---------- */
   const hoy0 = hoyIso();
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
-    habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
-    con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null },
+    borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
+    con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null, rev: 0, otraVez: false },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
   const COLORES = ['fincas', 'asesor', 'ventas', 'servicios', 'casa', 'personal', 'proyectos', 'ocio'];
@@ -122,7 +137,7 @@
       Object.keys(nombres).forEach((k) => { const f = E.org.fuentes[k]; if (f) partes.push(nombres[k] + ' ' + (f.ok ? (cuando(f.copiada) || '✓') : '⚠')); });
       partes.push('leído ' + hora(E.org.leida));
     }
-    const copia = E.con.enviando ? 'copiando…' : E.con.error ? '⚠ copia: ' + E.con.error : E.con.pendiente ? 'copia pendiente' : E.con.copia ? 'copia ' + cuando(E.con.copia) : '';
+    const copia = E.con.enviando ? 'juntando…' : E.con.error ? '⚠ ' + E.con.error : E.con.pendiente ? 'cambios por juntar' : E.con.copia ? '☁ al día ' + cuando(E.con.copia) : '';
     if (copia) partes.push(copia);
     return '<button class="sync" type="button" data-ir="leer" aria-label="Volver a leer Organización">↻ ' + esc(partes.join(' · ')) + '</button>';
   }
@@ -136,7 +151,7 @@
       const pend = visibles().filter((t) => t.estado !== 'hecha');
       const paraHoy = pend.filter((t) => t.fecha && t.fecha <= hoy).length;
       const atras = pend.filter((t) => t.fecha && t.fecha < hoy).length;
-      h = '<div class="top-row"><h1>Organizador</h1><span class="top-btns"><button class="icon-btn" type="button" id="btnAjustes" aria-label="Ajustes y conexión"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button><button class="icon-btn" type="button" id="btnCats" aria-label="Editar categorías"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></span></div>' +
+      h = '<div class="top-row"><h1>Organizador</h1><span class="top-btns"><button class="icon-btn" type="button" id="btnBuscar" aria-label="Buscar (tecla /)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button><button class="icon-btn" type="button" id="btnAjustes" aria-label="Ajustes y conexión"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></button><button class="icon-btn" type="button" id="btnCats" aria-label="Editar categorías"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button></span></div>' +
         '<div class="total"><span>Para hoy · ' + esc(textoDiaLargo(hoy)) + '</span><strong>' + paraHoy + '</strong></div>' +
         '<div class="total sub-total"><span>' + (atras ? atras + (atras === 1 ? ' atrasada' : ' atrasadas') + ' · ' : '') + pend.length + ' pendientes en total</span></div>' + lineaEstado();
     } else if (E.tab === 'calendario') {
@@ -210,6 +225,7 @@
   }
 
   /* ---------- S01 Lista ---------- */
+  const ancho = () => window.matchMedia('(min-width: 1024px)').matches;
   function pintarTareas() {
     const hoy = hoyIso();
     const todas = visibles();
@@ -235,6 +251,7 @@
       const c = E.cats.find((x) => x.id === E.filtro);
       h += '<div class="empty">' + (todas.length ? 'Nada pendiente' + (c ? ' en ' + esc(c.nombre) : E.filtro === 'hoy' ? ' para hoy' : ' aquí') + '.' : 'Aún no hay tareas.') + '<br>Toca <b>+ Tarea</b> para apuntar algo.</div>';
     }
+    if (ancho()) h = '<div class="dos"><div class="col-lista">' + h + '</div><aside class="col-lado" aria-label="Calendario">' + htmlMes(hoy, true) + '</aside></div>';
     $('#view').innerHTML = h;
   }
 
@@ -252,6 +269,29 @@
     const { vista, dia, y, m } = E.cal;
     let h = '<div class="seg" role="group" aria-label="Vista"><button type="button" data-vista="mes" aria-pressed="' + (vista === 'mes') + '">Mes</button><button type="button" data-vista="semana" aria-pressed="' + (vista === 'semana') + '">Semana</button></div>';
     if (vista === 'mes') {
+      h += htmlMes(hoy, false);
+    } else {
+      const lunes = lunesDe(dia);
+      const dom = sumarDias(lunes, 6);
+      const tit = deIso(lunes).getDate() + ' ' + MESES_L[deIso(lunes).getMonth()].slice(0, 3) + ' – ' + deIso(dom).getDate() + ' ' + MESES_L[deIso(dom).getMonth()].slice(0, 3);
+      h += '<div class="cal cal-week"><div class="cal-head"><button type="button" data-semana="-1" aria-label="Semana anterior">‹</button><span>' + tit + '</span><button type="button" data-semana="1" aria-label="Semana siguiente">›</button></div></div>';
+      h += '<div class="semana-dias">';
+      for (let i = 0; i < 7; i++) {
+        const d = sumarDias(lunes, i);
+        const ts = tareasDelDia(visibles(), d);
+        h += '<section class="semana-dia"><h2 class="day' + (d === hoy ? ' is-today' : '') + '"><button type="button" class="fold" data-dia="' + d + '" data-irmes="1">' + esc((d === hoy ? 'Hoy · ' : '') + textoDiaLargo(d)) + '</button> <span>' + (ts.length || '') + '</span></h2>';
+        h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<p class="hint week-empty">—</p>';
+        h += '</section>';
+      }
+      h += '</div>';
+    }
+    $('#view').innerHTML = h;
+  }
+  /** Mes con puntos y la lista del día elegido. lateral = junto a la lista de Tareas en pantalla ancha. */
+  function htmlMes(hoy, lateral) {
+    const { dia, y, m } = E.cal;
+    let h = '';
+    {
       const g = rejillaMes(y, m);
       const mesTxt = y + '-' + String(m + 1).padStart(2, '0');
       h += '<div class="cal"><div class="cal-head"><button type="button" data-mes="-1" aria-label="Mes anterior">‹</button><span>' + MESES_L[m] + ' ' + y + '</span><button type="button" data-mes="1" aria-label="Mes siguiente">›</button></div><div class="cal-grid">' +
@@ -263,22 +303,12 @@
         }).join('') + '</div></div>';
       const ts = tareasDelDia(visibles(), dia);
       h += '<h2 class="day">' + esc((dia === hoy ? 'Hoy · ' : '') + textoDiaLargo(dia) + ' de ' + MESES_L[deIso(dia).getMonth()]) + ' <span>' + ts.length + '</span></h2>';
-      h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<div class="empty">Día libre.<br>Toca <b>+ Tarea</b> para apuntar algo este día.</div>';
+      h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<div class="empty">Día libre.' + (lateral ? '' : '<br>Toca <b>+ Tarea</b> para apuntar algo este día.') + '</div>';
+      if (lateral) h += '<button type="button" class="btn add-dia" data-nueva-dia="' + dia + '">+ Tarea el ' + deIso(dia).getDate() + ' ' + MESES_L[deIso(dia).getMonth()].slice(0, 3) + '</button>';
       const sinFecha = E.tareas.filter((t) => t.estado !== 'hecha' && !t.fecha).length;
-      if (sinFecha) h += '<p class="hint cal-hint">Hay ' + sinFecha + (sinFecha === 1 ? ' tarea' : ' tareas') + ' sin fecha en la pestaña Tareas.</p>';
-    } else {
-      const lunes = lunesDe(dia);
-      const dom = sumarDias(lunes, 6);
-      const tit = deIso(lunes).getDate() + ' ' + MESES_L[deIso(lunes).getMonth()].slice(0, 3) + ' – ' + deIso(dom).getDate() + ' ' + MESES_L[deIso(dom).getMonth()].slice(0, 3);
-      h += '<div class="cal cal-week"><div class="cal-head"><button type="button" data-semana="-1" aria-label="Semana anterior">‹</button><span>' + tit + '</span><button type="button" data-semana="1" aria-label="Semana siguiente">›</button></div></div>';
-      for (let i = 0; i < 7; i++) {
-        const d = sumarDias(lunes, i);
-        const ts = tareasDelDia(visibles(), d);
-        h += '<h2 class="day' + (d === hoy ? ' is-today' : '') + '"><button type="button" class="fold" data-dia="' + d + '" data-irmes="1">' + esc((d === hoy ? 'Hoy · ' : '') + textoDiaLargo(d)) + '</button> <span>' + (ts.length || '') + '</span></h2>';
-        h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<p class="hint week-empty">—</p>';
-      }
+      if (sinFecha && !lateral) h += '<p class="hint cal-hint">Hay ' + sinFecha + (sinFecha === 1 ? ' tarea' : ' tareas') + ' sin fecha en la pestaña Tareas.</p>';
     }
-    $('#view').innerHTML = h;
+    return h;
   }
 
   function pintarProximamente(texto) { $('#view').innerHTML = '<div class="empty">' + texto + '</div>'; }
@@ -512,7 +542,7 @@
         toast('No se pudo guardar: ' + (err && err.message ? err.message : err));
       }
     };
-    setTimeout(() => { if (!t) $('#fTit').focus(); else $('#hojaTit').focus && $('.sheet .x').focus(); }, 50);
+    if (!t) $('#fTit').focus(); else $('.sheet .x').focus(); // al momento: en el PC se escribe nada más pulsar N
   }
 
   /* ---------- S06 Categorías ---------- */
@@ -647,7 +677,7 @@
         const l = lista.filter((x) => grupoHabito(x) === g[0]);
         if (!l.length) return;
         hay = true;
-        h += '<h2 class="day">' + esc(g[1]) + ' <span>' + l.length + '</span></h2><ul class="list">' + l.map((x) => tarjetaHabito(x, hoy)).join('') + '</ul>';
+        h += '<h2 class="day">' + esc(g[1]) + ' <span>' + l.length + '</span></h2><ul class="list cols">' + l.map((x) => tarjetaHabito(x, hoy)).join('') + '</ul>';
       });
     }
     if (!hay) h += '<div class="empty">' + (E.habs.length ? (E.habFiltro === 'hoy' ? 'Hoy no te toca ningún hábito más. 🎉' : 'No hay hábitos aquí.') : 'Aún no hay hábitos.<br>Toca <b>+ Hábito</b> para crear el primero: leer, caminar, revisar riegos…') + '</div>';
@@ -806,7 +836,7 @@
       cerrarHoja(); pintar();
       toast(h0 ? 'Hábito guardado' : 'Hábito creado: ' + textoFrecuencia(nuevo.frecuencia));
     };
-    setTimeout(() => { if (!h0) $('#heNom').focus(); }, 50);
+    if (!h0) $('#heNom').focus();
   }
 
   /* ---------- S15 Resumen ---------- */
@@ -852,6 +882,7 @@
       bs.map((b) => '<div class="col' + (b.desde === hoy ? ' hoy' : '') + '" title="' + esc(b.etiqueta + ': ' + b.total) + '">' + catsOrden().map((c) => b.porCat[c.id] ? '<i class="c-' + c.color + '" style="height:' + (b.porCat[c.id] / max * 100) + '%"></i>' : '').join('') + '</div>').join('') + '</div>' +
       '<div class="bars-x' + (bs.length > 12 ? ' dense' : '') + '" style="--n:' + bs.length + '">' + bs.map((b, i) => '<span>' + (bs.length > 12 && i % 5 && i !== bs.length - 1 ? '' : esc(b.etiqueta)) + (bs.length <= 12 ? '<br><b>' + b.total + '</b>' : '') + '</span>').join('') + '</div>' +
       (catsUsadas.length ? '<div class="legend">' + catsOrden().filter((c) => catsUsadas.indexOf(c.id) > -1).map((c) => '<span class="c-' + c.color + '">' + esc(c.nombre) + '</span>').join('') + '</div>' : '<p class="hint">Aún no hay tareas hechas en este periodo.</p>') + '</div>';
+    h += '<div class="res-grid">';
     // Por categoría
     const porCat = catsOrden().map((c) => ({ c, hechas: enP.filter((x) => x.categoria === c.id).length, pend: pend.filter((t) => t.categoria === c.id).length })).filter((x) => x.hechas || x.pend);
     if (porCat.length) {
@@ -879,6 +910,7 @@
     for (let d = ini; d <= fin; d = sumarDias(d, 1)) { const n = cuenta[d] || 0; celdas += '<i class="' + (d > hoy ? 'fut' : n >= 6 ? 'l3' : n >= 3 ? 'l2' : n >= 1 ? 'l1' : '') + '" title="' + d + ': ' + n + '"></i>'; }
     h += '<div class="card"><h3>Último año <span>tareas hechas por día</span></h3><div class="heat" role="img" aria-label="Mapa de tareas hechas en el último año">' + celdas + '</div>' +
       '<div class="legend heat-leg"><span style="--c:var(--chip)">0</span><span style="--c:var(--accent-soft)">1-2</span><span class="l2c">3-5</span><span style="--c:var(--accent)">6 o más</span></div></div>';
+    h += '</div>';
     $('#view').innerHTML = h;
     const heat = $('.heat'); if (heat) heat.scrollLeft = heat.scrollWidth;
   }
@@ -896,6 +928,7 @@
       o.semana = Math.max(0, Math.min(300, parseInt($('#obSem').value, 10) || 0));
       const vd = $('#obVd').value, vh = $('#obVh').value;
       o.vacaciones = vd ? { desde: vd, hasta: vh && vh >= vd ? vh : vd } : null;
+      o.mod = ahoraIso();
       E.objetivo = o; await Datos.fijarAjuste('objetivo', o); marcarCambio();
       cerrarHoja(); pintar(); toast('Objetivo guardado');
     };
@@ -911,6 +944,7 @@
       // Sin cabeceras: el navegador lo manda como texto y Google no pide permiso previo (CORS)
       const res = await fetch(u, { method: 'POST', body: JSON.stringify(Object.assign({ accion, clave: k }, extra || {})), signal: ctrl.signal, redirect: 'follow' });
       const j = await res.json();
+      if (!j.ok && j.conflicto) return j;
       if (!j.ok) throw new Error(j.error === 'clave' ? 'la clave no coincide con la del script' : (j.error || 'error del script'));
       return j;
     } catch (err) {
@@ -923,29 +957,78 @@
   let envioT = null;
   function marcarCambio() {
     E.con.pendiente = true;
-    Datos.fijarAjuste('pendiente', true).catch(() => {});
+    Crudo.fijarAjuste('pendiente', true).catch(() => {});
     if (!E.con.url) return;
     clearTimeout(envioT);
-    envioT = setTimeout(enviar, 1500);
+    envioT = setTimeout(juntar, 2500);
   }
-  async function enviar() {
-    if (!E.con.url || E.con.enviando) return;
-    if (!navigator.onLine) { E.con.error = ''; pintarCabecera(); return; }
-    E.con.enviando = true; pintarCabecera();
+  const estadoLocal = () => ({ tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, objetivo: E.objetivo, borrados: E.borrados });
+  function leerCopia(texto) {
+    if (!texto) return null;
+    const est = JSON.parse(texto);
+    if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas)) throw new Error('la copia de la hoja no es del Organizador');
+    return est;
+  }
+  /** Escribe en este aparato el estado juntado (sin sellar de nuevo ni avisar de cambio). */
+  async function aplicarEstado(est) {
+    await tx(['tareas', 'categorias', 'habitos', 'marcas'], 'readwrite', async (t) => {
+      const st = t.objectStore('tareas'), sc = t.objectStore('categorias'), sh = t.objectStore('habitos'), sm = t.objectStore('marcas');
+      await Promise.all([st, sh, sm].map((x) => pedir(x.clear())).concat(est.categorias && est.categorias.length ? [pedir(sc.clear())] : []));
+      await Promise.all((est.tareas || []).map((x) => pedir(st.put(x)))
+        .concat((est.categorias || []).map((x) => pedir(sc.put(x))))
+        .concat((est.habitos || []).map((x) => pedir(sh.put(x))))
+        .concat((est.marcas || []).map((x) => pedir(sm.put(x)))));
+    });
+    E.borrados = est.borrados || {};
+    await Crudo.fijarAjuste('borrados', E.borrados);
+    if (est.objetivo) { E.objetivo = Object.assign({}, OBJETIVO_DEF, est.objetivo); await Crudo.fijarAjuste('objetivo', E.objetivo); }
+    E.tareas = await Crudo.todas(); E.cats = await Crudo.categorias(); E.habs = await Crudo.habitos(); E.marcas = await Crudo.marcas();
+  }
+  function paqueteSubida(est) {
+    const hoy = hoyIso();
+    const guardar = { tareas: E.tareas, cats: E.cats, habs: E.habs, marcas: E.marcas };
+    // las tablas y los calendarios salen del estado juntado
+    E.tareas = est.tareas; E.cats = est.categorias && est.categorias.length ? est.categorias : E.cats; E.habs = est.habitos || []; E.marcas = est.marcas || [];
     try {
-      const estado = JSON.stringify({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso(), tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, objetivo: E.objetivo });
-      const hoy = hoyIso();
-      const tablas = tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy));
-      const calHabitos = E.habs.filter((x) => !x.archivado && x.aviso).map((x) => ({ id: x.id, nombre: x.nombre, icono: x.icono, aviso: x.aviso, inicio: x.inicio > hoy ? x.inicio : hoy, frecuencia: x.frecuencia, texto: textoFrecuencia(x.frecuencia) }));
-      const r = await llamar('sincronizar', { tablas, estado, cal: calendarioCopia(E.tareas, E.cats), calHabitos });
-      E.con.copia = r.fecha || ahoraIso(); E.con.pendiente = false; E.con.error = '';
-      E.con.cal = r.calendario || null;
-      if (r.calendario && r.calendario.ok === false) E.con.error = 'Calendar: ' + r.calendario.error;
-      await Datos.fijarAjuste('pendiente', false); await Datos.fijarAjuste('copia', E.con.copia);
+      return {
+        version: VERSION_APP,
+        estado: JSON.stringify(Object.assign({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso() }, est)),
+        tablas: tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy)),
+        cal: calendarioCopia(E.tareas, E.cats),
+        calHabitos: E.habs.filter((x) => !x.archivado && x.aviso).map((x) => ({ id: x.id, nombre: x.nombre, icono: x.icono, aviso: x.aviso, inicio: x.inicio > hoy ? x.inicio : hoy, frecuencia: x.frecuencia, texto: textoFrecuencia(x.frecuencia) })),
+      };
+    } finally { E.tareas = guardar.tareas; E.cats = guardar.cats; E.habs = guardar.habs; E.marcas = guardar.marcas; }
+  }
+  /** Junta este aparato con la copia común de la hoja (bajar → juntar → subir si hace falta). */
+  async function juntar() {
+    if (!E.con.url) return;
+    if (E.con.enviando) { E.con.otraVez = true; return; }
+    if (!navigator.onLine) { E.con.error = ''; pintarCabecera(); return; }
+    E.con.enviando = true; E.con.otraVez = false; pintarCabecera();
+    let recibidos = 0;
+    try {
+      let rem = await llamar('bajar');
+      for (let intento = 0; intento < 4; intento++) {
+        const remoto = leerCopia(rem.estado);
+        const r = fusionar(estadoLocal(), remoto, ahoraIso());
+        if (r.recibidos && huella(r.estado) !== huella(estadoLocal())) { await aplicarEstado(r.estado); recibidos += r.recibidos; }
+        if (!r.subir) { E.con.rev = rem.rev || 0; break; }
+        const sub = await llamar('subir', Object.assign({ rev: rem.rev || 0 }, paqueteSubida(r.estado))).catch((err) => { if (/conflicto/.test(err.message)) return null; throw err; });
+        if (sub && sub.ok) {
+          E.con.rev = sub.rev; E.con.cal = sub.calendario || null; E.con.calH = sub.habitos || null;
+          if (sub.calendario && sub.calendario.ok === false) throw new Error('Calendar: ' + sub.calendario.error);
+          break;
+        }
+        rem = sub && sub.estado !== undefined ? sub : await llamar('bajar'); // otro aparato subió entretanto: volver a juntar
+      }
+      E.con.copia = ahoraIso(); E.con.pendiente = false; E.con.error = '';
+      await Crudo.fijarAjuste('pendiente', false); await Crudo.fijarAjuste('copia', E.con.copia); await Crudo.fijarAjuste('rev', E.con.rev);
+      if (recibidos) { pintar(); toast(recibidos === 1 ? '1 cambio recibido de tus otros aparatos' : recibidos + ' cambios recibidos de tus otros aparatos'); }
     } catch (err) {
       E.con.error = err.message || String(err);
     } finally {
       E.con.enviando = false; pintarCabecera();
+      if (E.con.otraVez) setTimeout(juntar, 300);
     }
   }
 
@@ -1015,8 +1098,8 @@
     const est = (k) => { const x = f[k]; if (!x) return '—'; if (!x.ok) return x.error === 'sin configurar' ? 'falta su ID en el script' : '⚠ ' + x.error; return 'copiada ' + (cuando(x.copiada) || '—'); };
     abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="ajTit"><header><h2 id="ajTit">Ajustes</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
       '<div class="sheet-body">' +
-      '<h3>Conexión con la hoja «Organizador»</h3>' +
-      '<p class="hint">Copia de seguridad, lectura de Asesor, Gestión fincas y AgroServicios, y avisos en Google Calendar. Los pasos están en el README del repositorio.</p>' +
+      '<h3>Tus aparatos (hoja «Organizador»)</h3>' +
+      '<p class="hint">La hoja es la copia común de tu móvil, tablet y PC: cada cambio se junta solo. También lee Asesor, Gestión fincas y AgroServicios y pone los avisos en Google Calendar. En un aparato nuevo, pon la misma dirección y clave.</p>' +
       '<label class="fld"><span>Dirección del script (termina en /exec)</span><input type="url" id="ajUrl" value="' + esc(E.con.url) + '" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></label>' +
       '<label class="fld"><span>Clave</span><input type="text" id="ajClave" value="' + esc(E.con.clave) + '" autocomplete="off" autocapitalize="off" spellcheck="false"></label>' +
       '<div class="actions two"><button type="button" class="btn" id="ajQuitar"' + (E.con.url ? '' : ' disabled') + '>Desconectar</button><button type="button" class="btn primary" id="ajProbar">Probar y activar</button></div>' +
@@ -1024,12 +1107,12 @@
       (E.con.url ? '<div class="sep"></div><h3>Estado</h3><div class="box">' +
         '<div><span>Asesor</span><b>' + esc(est('asesor')) + '</b></div><div><span>Gestión fincas</span><b>' + esc(est('fincas')) + '</b></div><div><span>AgroServicios</span><b>' + esc(est('agro')) + '</b></div>' +
         '<div><span>Última lectura</span><b>' + esc(cuando(E.org.leida) || '—') + '</b></div>' +
-        '<div><span>Última copia</span><b>' + esc(E.con.pendiente ? 'pendiente' : (cuando(E.con.copia) || '—')) + '</b></div>' +
+        '<div><span>Copia común</span><b>' + esc(E.con.error ? '⚠ ' + E.con.error : E.con.pendiente ? 'cambios por juntar' : E.con.copia ? '☁ al día ' + cuando(E.con.copia) + ' (rev. ' + E.con.rev + ')' : '—') + '</b></div>' +
         '<div><span>Calendario «Tareas»</span><b>' + esc(E.con.cal ? (E.con.cal.ok ? E.con.cal.eventos + ' eventos' : '⚠ ' + E.con.cal.error) : '—') + '</b></div></div>' +
-        '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Copiar ahora</button></div>' +
-        '<div class="sep"></div><h3>Restaurar</h3><p class="hint">Trae las tareas y categorías guardadas en la hoja. Sustituye lo que hay en este móvil.</p>' +
-        '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Restaurar desde la hoja</button></div>' : '') +
-      '<div class="sep"></div><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
+        '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Juntar ahora</button></div>' +
+        '<div class="sep"></div><h3>Volver a la copia de la hoja</h3><p class="hint">Descarta lo de este aparato que no esté en la hoja y se queda con la copia común. Úsalo solo si algo se ha liado en este aparato.</p>' +
+        '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Volver a la copia de la hoja…</button></div>' : '') +
+      '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-4</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
     const msg = (t, err) => { const m = $('#ajMsg'); m.textContent = t; m.classList.toggle('warn', !!err); };
     $('#ajProbar').onclick = async () => {
       const url = $('#ajUrl').value.trim(), clave = $('#ajClave').value.trim();
@@ -1042,8 +1125,8 @@
         await Datos.fijarAjuste('conexion', { url, clave });
         const faltan = Object.keys(r.hojas || {}).filter((k) => !r.hojas[k]).map((k) => ORIGENES[k].nombre);
         msg('Conectado.' + (faltan.length ? ' Falta poner en el script el ID de: ' + faltan.join(', ') + '.' : ''));
-        await enviar(); await leerOrganizacion(false);
-        cerrarHoja(); toast('Conectado con la hoja «Organizador»');
+        await juntar(); await leerOrganizacion(false);
+        cerrarHoja(); toast(E.con.error ? 'Conectado, pero: ' + E.con.error : 'Conectado: este aparato ya está al día con la hoja');
       } catch (err) { msg('No funciona: ' + err.message, true); }
     };
     $('#ajQuitar').onclick = async () => {
@@ -1054,33 +1137,66 @@
     };
     if (E.con.url) {
       $('#ajLeer').onclick = async () => { cerrarHoja(); await leerOrganizacion(true); };
-      $('#ajCopiar').onclick = async () => { cerrarHoja(); await enviar(); toast(E.con.error ? 'No se pudo copiar: ' + E.con.error : 'Copiado en la hoja'); };
+      $('#ajCopiar').onclick = async () => { cerrarHoja(); await juntar(); if (!E.con.otraVez) toast(E.con.error ? 'No se pudo juntar: ' + E.con.error : '☁ Al día con tus aparatos'); };
       const br = $('#ajRestaurar');
       br.onclick = async () => {
-        if (!br.classList.contains('armed')) { br.classList.add('armed'); br.textContent = 'Toca otra vez: sustituye lo del móvil'; return; }
-        br.disabled = true; br.textContent = 'Restaurando…';
+        if (!br.classList.contains('armed')) { br.classList.add('armed'); br.textContent = 'Toca otra vez: descarta lo de este aparato'; return; }
+        br.disabled = true; br.textContent = 'Cargando la copia…';
         try {
-          const r = await llamar('estado');
-          const est = JSON.parse(r.estado);
-          if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas)) throw new Error('la copia no es del Organizador');
-          await tx(['tareas', 'categorias', 'habitos', 'marcas'], 'readwrite', async (t) => {
-            if (Array.isArray(est.habitos)) { const sh = t.objectStore('habitos'), sm = t.objectStore('marcas'); await pedir(sh.clear()); await pedir(sm.clear()); await Promise.all(est.habitos.map((x) => pedir(sh.put(x))).concat((est.marcas || []).map((x) => pedir(sm.put(x))))); }
-            const st = t.objectStore('tareas'), sc = t.objectStore('categorias');
-            await pedir(st.clear());
-            const cs = Array.isArray(est.categorias) && est.categorias.length ? est.categorias : null;
-            if (cs) await pedir(sc.clear());
-            await Promise.all(est.tareas.map((x) => pedir(st.put(x))).concat((cs || []).map((c) => pedir(sc.put(c)))));
-          });
-          E.cats = await Datos.categorias();
-          E.habs = await Datos.habitos(); E.marcas = await Datos.marcas();
-          if (est.objetivo) { E.objetivo = Object.assign({}, OBJETIVO_DEF, est.objetivo); await Datos.fijarAjuste('objetivo', E.objetivo); }
-          E.con.pendiente = false; await Datos.fijarAjuste('pendiente', false);
-          cerrarHoja(); await recargar();
-          toast('Restauradas ' + est.tareas.length + ' tareas' + (est.habitos ? ' y ' + est.habitos.length + ' hábitos' : '') + ' (copia del ' + cuando(r.fecha) + ')');
-        } catch (err) { br.disabled = false; br.textContent = 'Restaurar desde la hoja'; br.classList.remove('armed'); toast('No se pudo restaurar: ' + err.message); }
+          const r = await llamar('bajar');
+          const est = leerCopia(r.estado);
+          if (!est) throw new Error('la hoja aún no tiene copia');
+          await aplicarEstado(Object.assign({ borrados: {} }, est));
+          E.con.rev = r.rev || 0; E.con.pendiente = false; E.con.copia = ahoraIso();
+          await Crudo.fijarAjuste('pendiente', false); await Crudo.fijarAjuste('rev', E.con.rev);
+          cerrarHoja(); pintar();
+          toast('Este aparato tiene ya la copia de la hoja: ' + est.tareas.length + ' tareas' + (est.habitos ? ' y ' + est.habitos.length + ' hábitos' : ''));
+        } catch (err) { br.disabled = false; br.textContent = 'Volver a la copia de la hoja…'; br.classList.remove('armed'); toast('No se pudo: ' + err.message); }
       };
     }
   }
+
+  /* ---------- S12 Buscar ---------- */
+  const normal = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  function abrirBuscar() {
+    abrirHojaBase('<section class="sheet sheet-buscar" role="dialog" aria-modal="true" aria-labelledby="buTit"><header><h2 id="buTit">Buscar</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><label class="fld"><span>Tarea, nota, finca, cliente…</span><input type="search" id="buQ" autocomplete="off" enterkeyhint="search"></label><div id="buRes" role="region" aria-live="polite"></div></div></section>');
+    const pinta = () => {
+      const q = normal($('#buQ').value.trim());
+      const hoy = hoyIso();
+      if (q.length < 2) { $('#buRes').innerHTML = '<p class="hint">Escribe al menos 2 letras. Busca en tus tareas (también las hechas) y en las de Asesor, Gestión fincas y AgroServicios.</p>'; return; }
+      const palabras = q.split(/\s+/);
+      const res = visibles().filter((t) => {
+        const txt = normal([t.titulo, t.notas, t.detalle, t.tipo, (t.subtareas || []).map((x) => x.texto).join(' '), catDe(t.categoria).nombre].join(' '));
+        return palabras.every((p) => txt.indexOf(p) > -1);
+      }).sort((a, b) => (a.estado === b.estado ? ordenTareas(a, b) : a.estado === 'hecha' ? 1 : -1));
+      $('#buRes').innerHTML = res.length ? '<p class="hint">' + res.length + (res.length === 1 ? ' resultado' : ' resultados') + (res.length > 60 ? ' (se ven 60)' : '') + '</p><ul class="list">' + res.slice(0, 60).map((t) => filaTarea(t, hoy)).join('') + '</ul>' : '<div class="empty">Sin resultados.</div>';
+    };
+    $('#buQ').oninput = pinta;
+    $('#buRes').onclick = async (e) => {
+      const acc = e.target.closest('[data-acc]'); if (!acc) return;
+      const id = acc.closest('[data-id]').dataset.id;
+      if (acc.dataset.acc === 'check') { await completar(id); pinta(); }
+      else if (acc.dataset.acc === 'star') { await destacar(id); pinta(); }
+      else if (acc.dataset.acc === 'abrir') { cerrarHoja(); if (id.indexOf('org') === 0) abrirOrg(id); else abrirTarea(id); }
+    };
+    pinta();
+    $('#buQ').focus();
+  }
+
+  /* ---------- Teclado (PC y tablet con teclado) ---------- */
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const el = e.target;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+    if ($('#sheetRoot').innerHTML) return; // con un panel abierto solo vale Esc (lo gestiona el panel)
+    const k = e.key;
+    const ir = (tab) => { E.tab = tab; pintar(); window.scrollTo(0, 0); };
+    if (k === 'n' || k === 'N') { e.preventDefault(); abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); }
+    else if (k === 'h' || k === 'H') { e.preventDefault(); if (E.tab !== 'habitos') ir('habitos'); editarHabito(null); }
+    else if (k === '/') { e.preventDefault(); abrirBuscar(); }
+    else if (k >= '1' && k <= '4') { e.preventDefault(); ir(['tareas', 'habitos', 'calendario', 'resumen'][Number(k) - 1]); }
+  });
 
   /* ---------- Eventos ---------- */
   document.querySelector('.tabs').addEventListener('click', (e) => {
@@ -1093,12 +1209,15 @@
   $('#top').addEventListener('click', (e) => {
     if (e.target.closest('#btnCats')) abrirCategorias();
     if (e.target.closest('#btnObj')) abrirObjetivo();
+    if (e.target.closest('#btnBuscar')) abrirBuscar();
     if (e.target.closest('#btnAjustes') || e.target.closest('[data-ir=ajustes]')) abrirAjustes();
-    if (e.target.closest('[data-ir=leer]')) { leerOrganizacion(true); if (E.con.pendiente || E.con.error) enviar(); }
+    if (e.target.closest('[data-ir=leer]')) { leerOrganizacion(true); juntar(); }
     if (e.target.closest('#btnHoy')) { const h = hoyIso(); E.cal.dia = h; E.cal.y = deIso(h).getFullYear(); E.cal.m = deIso(h).getMonth(); pintar(); }
   });
   let largoHecho = false, largoTs = 0;
   $('#view').addEventListener('click', (e) => {
+    const nd = e.target.closest('[data-nueva-dia]');
+    if (nd) { abrirTarea(null, nd.dataset.nuevaDia); return; }
     const hf = e.target.closest('[data-hfiltro]');
     if (hf) { E.habFiltro = hf.dataset.hfiltro; pintar(); return; }
     const rv = e.target.closest('[data-rvista]');
@@ -1151,15 +1270,18 @@
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('#view').addEventListener(ev, () => clearTimeout(largoT)));
   $('#view').addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hacc=marcar]')) e.preventDefault(); });
+  window.matchMedia('(min-width: 1024px)').addEventListener('change', () => pintar());
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     revisarDia();
     if (E.con.url && Date.now() - ultimaLectura > 5 * 60000) leerOrganizacion(false);
-    if (E.con.pendiente) enviar();
+    juntar();
   });
-  window.addEventListener('online', () => { if (E.con.pendiente) enviar(); leerOrganizacion(false); });
+  window.addEventListener('online', () => { juntar(); leerOrganizacion(false); });
+  // Con la app a la vista, cada 3 minutos se recogen los cambios de los otros aparatos
+  setInterval(() => { if (!document.hidden && E.con.url) juntar(); }, 180000);
   window.addEventListener('offline', () => pintarCabecera());
   setInterval(revisarDia, 60000);
 
@@ -1169,11 +1291,13 @@
       E.cats = await Datos.categorias();
       if (!E.cats.length) {
         E.cats = CATEGORIAS.map((c, i) => ({ id: c.id, nombre: c.nombre, icono: c.icono, color: c.id, orden: i, oculta: false }));
-        await Datos.guardarCategorias(E.cats);
+        await Crudo.guardarCategorias(E.cats); // de fábrica: sin sello (un aparato nuevo se queda con lo de la hoja)
       }
       const con = await Datos.ajuste('conexion');
       if (con && con.url) { E.con.url = con.url; E.con.clave = con.clave; }
       E.con.pendiente = !!(await Datos.ajuste('pendiente'));
+      E.borrados = (await Datos.ajuste('borrados')) || {};
+      E.con.rev = (await Datos.ajuste('rev')) || 0;
       E.con.copia = (await Datos.ajuste('copia')) || null;
       const cache = await Datos.ajuste('organizacion');
       if (cache && E.con.url) aplicarLectura(cache);
@@ -1184,7 +1308,7 @@
       const f = await Datos.ajuste('filtro');
       if (f && (f === 'todas' || f === 'hoy' || E.cats.some((c) => c.id === f && !c.oculta))) E.filtro = f;
       await recargar();
-      if (E.con.url) { leerOrganizacion(false); if (E.con.pendiente) enviar(); }
+      if (E.con.url) { leerOrganizacion(false); juntar(); }
     } catch (err) {
       $('#view').innerHTML = '<div class="notice">No se pudo abrir la base de datos del móvil: ' + esc(err && err.message ? err.message : err) + '</div>';
     }
