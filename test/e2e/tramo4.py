@@ -1,30 +1,25 @@
-import os, json
+import os, sys, json
+sys.path.insert(0, os.path.dirname(__file__))
+from hoja_falsa import HojaFalsa
 from playwright.sync_api import sync_playwright, expect
 OUT=os.environ.get('OUT', 'capturas'); os.makedirs(OUT, exist_ok=True)
 CHROME=os.environ.get('CHROME')
 URL='https://script.google.com/macros/s/PRUEBA/exec'
-envios=[]
 LECTURA={'ok':True,'leida':'2026-11-30T19:00:00Z','fuentes':{
   'asesor':{'ok':True,'copiada':'2026-11-30T14:00:00Z','tareas':[],'hechas':[
      {'Hecha':'2026-11-30','Semana prevista (domingo)':'2026-12-06','En plazo':'Sí','Tipo':'Visita','Finca':'Finca A','ID tarea':'a1'},
      {'Hecha':'2026-11-27','Semana prevista (domingo)':'2026-11-22','En plazo':'No','Tipo':'Visita','Finca':'Finca B','ID tarea':'a2'}]},
   'fincas':{'ok':True,'copiada':'','tareas':[],'hechas':[{'Hecha':'2026-11-30','Semana prevista (domingo)':'2026-12-06','En plazo':'Sí','Tipo':'Poda','Tarea':'Podar','ID tarea':'f1'}]},
   'agro':{'ok':True,'copiada':'','tareas':[],'hechas':[]}}}
-def manejar(route):
-    req=json.loads(route.request.post_data); a=req['accion']
-    if a=='ping': body={'ok':True,'hojas':{'asesor':True,'fincas':True,'agro':True}}
-    elif a=='organizacion': body=LECTURA
-    elif a=='sincronizar': envios.append(req); body={'ok':True,'fecha':'2026-11-30T19:01:00Z','calendario':{'ok':True,'eventos':len(req['cal'])},'habitos':{'ok':True}}
-    else: body={'ok':False,'error':'x'}
-    route.fulfill(status=200, content_type='application/json', body=json.dumps(body))
+hoja=HojaFalsa(lectura=LECTURA)
 errs=[]
 with sync_playwright() as p:
     b=p.chromium.launch(**({'executable_path':CHROME} if CHROME else {}), args=['--no-sandbox'])
     ctx=b.new_context(viewport={'width':390,'height':844}, device_scale_factor=2, locale='es-ES', timezone_id='Europe/Madrid')
-    ctx.route(URL, manejar)
+    ctx.route(URL, hoja.manejar)
     pg=ctx.new_page()
     pg.on('console', lambda m: errs.append(m.text) if m.type=='error' else None); pg.on('pageerror', lambda e: errs.append(str(e)))
-    pg.clock.set_fixed_time('2026-11-30T20:00:00+01:00')  # lunes
+    pg.clock.set_system_time('2026-11-30T20:00:00+01:00')  # lunes
     pg.goto('http://localhost:8765/'); pg.wait_for_timeout(400)
     pg.click('[data-tab=habitos]'); expect(pg.locator('.empty')).to_contain_text('Aún no hay hábitos'); expect(pg.locator('#fab')).to_contain_text('Hábito')
     def nuevo(nombre, ico, tipo, extra=None, cant=None, aviso=None, inicio='2026-11-01', cat='personal'):
@@ -90,8 +85,8 @@ with sync_playwright() as p:
     pg.screenshot(path=OUT+'/S15-resumen-dia.png', full_page=True)
     pg.click('#btnObj'); pg.fill('#obDia','8'); pg.click('#obOk'); pg.wait_for_timeout(200); expect(pg.locator('#top')).to_contain_text('8 o más')
     # Copia: pestañas de hábitos y avisos
-    pg.wait_for_timeout(1800)
-    s=envios[-1]
+    pg.wait_for_timeout(3200)
+    s=hoja.subidas[-1]
     nombres=[t['nombre'] for t in s['tablas']]
     assert 'Hábitos' in nombres and 'Marcas de hábitos' in nombres, nombres
     assert [h['nombre'] for h in s['calHabitos']]==['Leer 20 minutos'], s['calHabitos']
@@ -99,5 +94,5 @@ with sync_playwright() as p:
     # Oscuro
     pg.emulate_media(color_scheme='dark'); pg.click('[data-tab=habitos]'); pg.wait_for_timeout(200); pg.screenshot(path=OUT+'/S16-oscuro.png')
     pg.reload(); pg.wait_for_timeout(600); pg.click('[data-tab=habitos]'); expect(pg.locator('.hab')).to_have_count(4)
-    print('envíos:', len(envios)); print('errores consola:', errs)
+    print('subidas:', len(hoja.subidas)); print('errores consola:', errs)
     b.close()

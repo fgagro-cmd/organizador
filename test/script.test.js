@@ -113,3 +113,50 @@ test('calendario «Hábitos»: crea series, no repite si no cambia, rehace al ca
   r = ctx.sincronizarHabitos([]);
   assert.strictEqual(Object.keys(series).length, 0);
 });
+
+test('copia común: bajar vacía, subir con revisión, conflicto y versiones antiguas', () => {
+  const fs = require('fs'), vm = require('vm');
+  // Hoja simulada con pestañas que se pueden escribir
+  const pestanas = {};
+  function pestana(nombre) {
+    const celdas = {};
+    const sh = {
+      celdas, getLastRow: () => Math.max(0, ...Object.keys(celdas).map((k) => Number(k.split(',')[0]))),
+      getLastColumn: () => 3, clear: () => { Object.keys(celdas).forEach((k) => delete celdas[k]); },
+      getRange: (r, c, nr, nc) => ({
+        setValues: (v) => { v.forEach((fila, i) => fila.forEach((x, j) => { celdas[(r + i) + ',' + (c + j)] = x; })); return rngExtra; },
+        getValues: () => Array.from({ length: nr || 1 }, (_, i) => Array.from({ length: nc || 1 }, (_, j) => celdas[(r + i) + ',' + (c + j)] ?? '')),
+        getValue: () => celdas[r + ',' + c] ?? '', setNumberFormat: () => rngExtra, setFontWeight: () => rngExtra, setBackground: () => rngExtra, setFontColor: () => rngExtra,
+      }),
+      setFrozenRows: () => {}, autoResizeColumns: () => {}, hideSheet: () => {},
+    };
+    const rngExtra = { setFontWeight: () => rngExtra, setBackground: () => rngExtra, setFontColor: () => rngExtra, setNumberFormat: () => rngExtra };
+    return sh;
+  }
+  const libro = { getSheetByName: (n) => pestanas[n] || null, insertSheet: (n) => (pestanas[n] = pestana(n)), getSpreadsheetTimeZone: () => 'Europe/Madrid' };
+  const ctx = {
+    SpreadsheetApp: { getActiveSpreadsheet: () => libro }, CalendarApp: {}, PropertiesService: {}, Logger: { log: () => {} },
+    Utilities: { parseDate: (s) => new Date(s), formatDate: (d) => d.toISOString().slice(0, 10) }, Session: { getScriptTimeZone: () => 'Europe/Madrid' },
+    LockService: { getScriptLock: () => ({ waitLock: () => {}, releaseLock: () => {} }) },
+    ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (t) => ({ setMimeType: () => JSON.parse(t) }) },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(__dirname + '/../google-sheets/Codigo.gs', 'utf8').replace("const CLAVE = 'CAMBIA-ESTA-CLAVE'", "const CLAVE = 'k'") + '\nthis.doPost = doPost;', ctx);
+  const post = (o) => JSON.parse(JSON.stringify(ctx.doPost({ postData: { contents: JSON.stringify(Object.assign({ clave: 'k' }, o)) } })));
+  assert.deepStrictEqual(post({ accion: 'bajar' }), { ok: true, estado: '', rev: 0, fecha: '' });
+  const est1 = JSON.stringify({ app: 'organizador', tareas: [{ id: 'a' }] });
+  let r = post({ accion: 'subir', rev: 0, version: '0.5.0', estado: est1, tablas: [{ nombre: 'Tareas', cabecera: ['Tarea'], filas: [['A']] }] });
+  assert.strictEqual(r.ok, true); assert.strictEqual(r.rev, 1);
+  r = post({ accion: 'bajar' }); assert.strictEqual(r.rev, 1); assert.strictEqual(r.estado, est1);
+  r = post({ accion: 'subir', rev: 0, version: '0.5.0', estado: '{"app":"organizador","tareas":[]}' });
+  assert.strictEqual(r.ok, false); assert.strictEqual(r.conflicto, true); assert.strictEqual(r.rev, 1); assert.strictEqual(r.estado, est1);
+  r = post({ accion: 'subir', rev: 1, version: '0.4.1', estado: '{}' });
+  assert.strictEqual(r.ok, false); assert.match(r.error, /Actualiza el Organizador/);
+  r = post({ accion: 'sincronizar', estado: '{}' });
+  assert.strictEqual(r.ok, false); assert.match(r.error, /0\.5\.0/);
+  // estado grande en varios trozos
+  const grande = JSON.stringify({ app: 'organizador', tareas: Array.from({ length: 900 }, (_, i) => ({ id: 't' + i, titulo: 'x'.repeat(80) })) });
+  r = post({ accion: 'subir', rev: 1, version: '0.5.1', estado: grande }); assert.strictEqual(r.rev, 2);
+  assert.strictEqual(post({ accion: 'bajar' }).estado, grande);
+  assert.strictEqual(post({ accion: 'bajar', clave: 'mala' }).error, 'clave');
+});
