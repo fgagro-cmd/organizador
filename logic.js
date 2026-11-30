@@ -246,15 +246,18 @@ function deOrganizacion(origen, o) {
     estado: 'pendiente', apuntada: esIsoFecha(o['Apuntada']) ? o['Apuntada'] : '',
   };
 }
-/** Fila de «Tareas hechas» de una app → registro para el Resumen. */
+/** Fila de «Tareas hechas» de una app → tarea hecha (solo lectura): sale en «Hechas hoy», en el calendario el día
+    que se cerró y cuenta en el Resumen. Lleva otro prefijo de id para no chocar con la misma tarea pendiente. */
 function deHechaOrg(origen, o) {
   const t = deOrganizacion(origen, o);
-  return {
-    id: t.id, org: true, origen, titulo: t.titulo, categoria: t.categoria,
-    hecha: esIsoFecha(o['Hecha']) ? o['Hecha'] : null,
-    prevista: esIsoFecha(o['Semana prevista (domingo)']) ? o['Semana prevista (domingo)'] : null,
-    enPlazo: o['En plazo'] ? o['En plazo'] === 'Sí' : null,
-  };
+  const hecha = esIsoFecha(o['Hecha']) ? o['Hecha'] : null;
+  const prevista = esIsoFecha(o['Semana prevista (domingo)']) ? o['Semana prevista (domingo)'] : null;
+  return Object.assign(t, {
+    id: 'orgh-' + origen + '-' + (o['ID tarea'] || t.titulo + '|' + (hecha || '')),
+    estado: 'hecha', hecha, fecha: hecha, prevista, semanal: false,
+    enPlazo: o['En plazo'] ? o['En plazo'] === 'Sí' : (hecha && prevista ? hecha <= prevista : null),
+    horasReales: parseFloat(String(o['Horas reales'] || '').replace(',', '.')) || 0,
+  });
 }
 /** Lectura del script → { pendientes, hechas, estado por fuente }. */
 function leerLectura(lectura) {
