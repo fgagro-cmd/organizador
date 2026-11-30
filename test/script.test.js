@@ -95,7 +95,7 @@ test('calendario «Hábitos»: crea series, no repite si no cambia, rehace al ca
   const fs = require('fs'), vm = require('vm');
   const ctx = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props[k] || null, setProperty: (k, v) => { props[k] = v; } }) },
-    CalendarApp: { getCalendarsByName: () => [calH], newRecurrence: () => chain, Weekday: { MONDAY: 'MO', TUESDAY: 'TU', WEDNESDAY: 'WE', THURSDAY: 'TH', FRIDAY: 'FR', SATURDAY: 'SA', SUNDAY: 'SU' }, Color: { PALE_BLUE: 'pb' } },
+    CalendarApp: { getCalendarsByName: () => [calH], newRecurrence: () => chain, Weekday: { MONDAY: 'MO', TUESDAY: 'TU', WEDNESDAY: 'WE', THURSDAY: 'TH', FRIDAY: 'FR', SATURDAY: 'SA', SUNDAY: 'SU' }, Color: { TEAL: 't' } },
     Utilities: { parseDate: (s) => new Date(s.replace(' ', 'T') + ':00') }, Session: { getScriptTimeZone: () => 'Europe/Madrid' },
     SpreadsheetApp: {}, LockService: {}, ContentService: {}, Logger: { log: () => {} },
   };

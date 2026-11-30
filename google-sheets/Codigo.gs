@@ -203,7 +203,7 @@ function calendarioTareas() {
   const propios = CalendarApp.getCalendarsByName(CAL_NOMBRE).filter(function (c) { return c.isOwnedByMe(); });
   if (propios.length) return propios[0];
   const c = CalendarApp.createCalendar(CAL_NOMBRE, { timeZone: Session.getScriptTimeZone(), summary: 'Tareas propias de la app Organizador (las escribe la app; no edites aquí)' });
-  c.setColor(CalendarApp.Color.GREEN.toString());
+  try { c.setColor(CalendarApp.Color.GREEN.toString()); } catch (e) { /* el color es lo de menos */ }
   return c;
 }
 
@@ -272,7 +272,7 @@ function calendarioHabitos() {
   const propios = CalendarApp.getCalendarsByName(CAL_HABITOS).filter(function (c) { return c.isOwnedByMe(); });
   if (propios.length) return propios[0];
   const c = CalendarApp.createCalendar(CAL_HABITOS, { timeZone: Session.getScriptTimeZone(), summary: 'Avisos de hábitos de la app Organizador (los escribe la app; no edites aquí)' });
-  c.setColor(CalendarApp.Color.PALE_BLUE.toString());
+  try { c.setColor(CalendarApp.Color.TEAL.toString()); } catch (e) { /* el color es lo de menos */ }
   return c;
 }
 
