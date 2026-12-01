@@ -2,14 +2,14 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.5.2';
+  const VERSION_APP = '0.6.0';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
   function db() {
     if (dbp) return dbp;
     dbp = new Promise((ok, mal) => {
-      const r = indexedDB.open('organizador', 3);
+      const r = indexedDB.open('organizador', 4);
       r.onupgradeneeded = () => {
         const d = r.result;
         if (!d.objectStoreNames.contains('tareas')) {
@@ -19,6 +19,7 @@
         if (!d.objectStoreNames.contains('ajustes')) d.createObjectStore('ajustes', { keyPath: 'clave' });
         if (!d.objectStoreNames.contains('categorias')) d.createObjectStore('categorias', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('habitos')) d.createObjectStore('habitos', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('proyectos')) d.createObjectStore('proyectos', { keyPath: 'id' }); // 0.6.0
         if (!d.objectStoreNames.contains('marcas')) {
           const m = d.createObjectStore('marcas', { keyPath: ['habito', 'fecha'] });
           m.createIndex('habito', 'habito'); m.createIndex('fecha', 'fecha');
@@ -67,6 +68,9 @@
     marcas: () => tx('marcas', 'readonly', (t) => pedir(t.objectStore('marcas').getAll())),
     guardarMarca: (m) => tx('marcas', 'readwrite', (t) => pedir(t.objectStore('marcas').put(m))),
     borrarMarca: (habito, fecha) => tx('marcas', 'readwrite', (t) => pedir(t.objectStore('marcas').delete([habito, fecha]))),
+    proyectos: () => tx('proyectos', 'readonly', (t) => pedir(t.objectStore('proyectos').getAll())),
+    guardarProyectos: (...ps) => tx('proyectos', 'readwrite', (t) => Promise.all(ps.map((x) => pedir(t.objectStore('proyectos').put(x))))),
+    borrarProyecto: (id) => tx('proyectos', 'readwrite', (t) => pedir(t.objectStore('proyectos').delete(id))),
     ajuste: (clave) => tx('ajustes', 'readonly', (t) => pedir(t.objectStore('ajustes').get(clave))).then((r) => (r ? r.valor : undefined)),
     fijarAjuste: (clave, valor) => tx('ajustes', 'readwrite', (t) => pedir(t.objectStore('ajustes').put({ clave, valor }))),
   };
@@ -90,6 +94,8 @@
   Datos.guardarHabito = (h) => { sellar(h, 'modificado'); quitarBorrado('h|' + h.id); return Crudo.guardarHabito(h).then((r) => { marcarCambio(); return r; }); };
   Datos.borrarHabito = (id) => { anotarBorrado('h|' + id); E.marcas.filter((m) => m.habito === id).forEach((m) => anotarBorrado('m|' + id + '|' + m.fecha)); return Crudo.borrarHabito(id).then((r) => { marcarCambio(); return r; }); };
   Datos.guardarMarca = (m) => { sellar(m, 'modificada'); quitarBorrado('m|' + m.habito + '|' + m.fecha); return Crudo.guardarMarca(m).then((r) => { marcarCambio(); return r; }); };
+  Datos.guardarProyectos = (...ps) => { ps.forEach((x) => { sellar(x, 'modificada'); quitarBorrado('p|' + x.id); }); return Crudo.guardarProyectos(...ps).then((r) => { marcarCambio(); return r; }); };
+  Datos.borrarProyecto = (id) => { anotarBorrado('p|' + id); return Crudo.borrarProyecto(id).then((r) => { marcarCambio(); return r; }); };
   Datos.borrarMarca = (h, f) => { anotarBorrado('m|' + h + '|' + f); return Crudo.borrarMarca(h, f).then((r) => { marcarCambio(); return r; }); };
 
   /* ---------- Estado y utilidades ---------- */
@@ -97,7 +103,7 @@
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
-    horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
+    horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, proys: [], pr: { filtro: 'activo', q: '', abierto: null, sel: [], elegir: false, verHechas: false }, objetivo: Object.assign({}, OBJETIVO_DEF),
     con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null, rev: 0, otraVez: false },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
@@ -110,7 +116,8 @@
   const catsOrden = () => E.cats.slice().sort((a, b) => a.orden - b.orden);
   const catsVisibles = () => catsOrden().filter((c) => !c.oculta);
   function catDe(id) { return E.cats.find((c) => c.id === id) || E.cats.find((c) => c.id === 'personal') || { id: 'personal', nombre: 'Personal', icono: '🙋', color: 'personal' }; }
-  const visibles = () => E.tareas.concat(E.org.pendientes, E.org.hechas);
+  const enLista = () => E.tareas.filter((t) => !t.enProyecto); // lo que aún solo está en un proyecto no sale en Tareas ni en Calendario
+  const visibles = () => enLista().concat(E.org.pendientes, E.org.hechas);
   const hora = (iso) => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
   const cuando = (iso) => { if (!iso) return ''; const d = new Date(iso); if (isNaN(d)) return ''; const f = iso.slice(0, 10) === new Date().toISOString().slice(0, 10) || hoyIso(d) === hoyIso() ? '' : d.getDate() + '/' + (d.getMonth() + 1) + ' '; return f + hora(iso); };
   const corto = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
@@ -145,7 +152,6 @@
   /* ---------- Cabecera ---------- */
   function pintarCabecera() {
     const hoy = hoyIso();
-    const pend = E.tareas.filter((t) => t.estado !== 'hecha');
     let h = '';
     if (E.tab === 'tareas') {
       const pend = visibles().filter((t) => t.estado !== 'hecha');
@@ -158,6 +164,13 @@
       const enMes = visibles().filter((t) => t.estado !== 'hecha').filter((t) => t.fecha && t.fecha.slice(0, 7) === E.cal.y + '-' + String(E.cal.m + 1).padStart(2, '0')).length;
       h = '<div class="top-row"><h1>Calendario</h1><button class="icon-btn" type="button" id="btnHoy" aria-label="Ir a hoy">Hoy</button></div>' +
         '<div class="total"><span>Pendientes en ' + MESES_L[E.cal.m] + '</span><strong>' + enMes + '</strong></div>';
+    } else if (E.tab === 'proyectos') {
+      const act = E.proys.filter((p) => p.estado === 'activo');
+      const porHacer = E.tareas.filter((t) => t.proyecto && t.enProyecto && t.estado !== 'hecha' && act.some((p) => p.id === t.proyecto)).length;
+      const sacadas = E.proys.reduce((n, p) => n + semanaProyecto(p.id, E.tareas, lunesDe(hoy), domingoDe(hoy)).sacadas, 0);
+      h = '<div class="top-row"><h1>Proyectos</h1></div>' +
+        '<div class="total"><span>Proyectos activos</span><strong>' + act.length + '</strong></div>' +
+        '<div class="total sub-total"><span>' + porHacer + (porHacer === 1 ? ' tarea' : ' tareas') + ' por hacer · ' + sacadas + (sacadas === 1 ? ' sacada' : ' sacadas') + ' a Tareas esta semana</span></div>';
     } else if (E.tab === 'habitos') {
       const act = habsActivos().filter((x) => enHoy(x, E.marcas, hoy) || marcaDe(x.id, hoy));
       const hechos = act.filter((x) => { const t = x.frecuencia.tipo; if (t === 'semana' || t === 'mes') { const st = statsHabito(x, E.marcas, hoy); return st.actual && st.actual.cumplido; } return marcaHecha(x, marcaDe(x.id, hoy)) || (marcaDe(x.id, hoy) || {}).estado === 'saltado'; }).length;
@@ -217,6 +230,8 @@
     if (t.repetir) sub.push('<span title="' + esc(textoRepetir(t.repetir)) + '">🔁</span>');
     if (t.subtareas && t.subtareas.length) sub.push('<span>☑ ' + t.subtareas.filter((s) => s.hecha).length + '/' + t.subtareas.length + '</span>');
     if (t.notas) sub.push('<span title="Tiene notas">📝</span>');
+    const pr = t.proyecto && !(opts && opts.sinProyecto) ? E.proys.find((p) => p.id === t.proyecto) : null;
+    if (pr) sub.push('<span class="pill proy">📁 ' + esc(corto(pr.nombre, 24)) + '</span>');
     sub.push('<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>');
     return '<li class="row prio-' + t.prioridad.toLowerCase() + ' c-' + c.color + (hecha ? ' done' : '') + (atrasada ? ' late' : '') + '" data-id="' + esc(t.id) + '">' +
       '<button class="check" type="button" role="checkbox" aria-checked="' + hecha + '" aria-label="' + (hecha ? 'Marcar como pendiente: ' : 'Completar: ') + esc(t.titulo) + '" data-acc="check"></button>' +
@@ -311,7 +326,7 @@
       h += '<h2 class="day">' + esc((dia === hoy ? 'Hoy · ' : '') + textoDiaLargo(dia) + ' de ' + MESES_L[deIso(dia).getMonth()]) + ' <span>' + ts.length + '</span></h2>';
       h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<div class="empty">Día libre.' + (lateral ? '' : '<br>Toca <b>+ Tarea</b> para apuntar algo este día.') + '</div>';
       if (lateral) h += '<button type="button" class="btn add-dia" data-nueva-dia="' + dia + '">+ Tarea el ' + deIso(dia).getDate() + ' ' + MESES_L[deIso(dia).getMonth()].slice(0, 3) + '</button>';
-      const sinFecha = E.tareas.filter((t) => t.estado !== 'hecha' && !t.fecha).length;
+      const sinFecha = enLista().filter((t) => t.estado !== 'hecha' && !t.fecha).length;
       if (sinFecha && !lateral) h += '<p class="hint cal-hint">Hay ' + sinFecha + (sinFecha === 1 ? ' tarea' : ' tareas') + ' sin fecha en la pestaña Tareas.</p>';
     }
     return h;
@@ -321,9 +336,9 @@
 
   function pintarFab() {
     const fab = $('#fab');
-    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos') || !!$('#sheetRoot').innerHTML;
+    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos' || (E.tab === 'proyectos' && !E.pr.elegir && !(E.pr.abierto && !ancho()))) || !!$('#sheetRoot').innerHTML;
     const d = E.cal.dia;
-    fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
+    fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'proyectos' ? 'Proyecto' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
   }
 
   function pintar() {
@@ -332,11 +347,12 @@
     if (E.tab === 'tareas') pintarTareas();
     else if (E.tab === 'calendario') pintarCalendario();
     else if (E.tab === 'habitos') pintarHabitos();
+    else if (E.tab === 'proyectos') pintarProyectos();
     else pintarResumen();
     pintarFab();
   }
 
-  async function recargar() { E.tareas = await Datos.todas(); pintar(); }
+  async function recargar() { E.tareas = await Datos.todas(); E.proys = await Datos.proyectos(); pintar(); }
 
   /* ---------- Acciones sobre tareas ---------- */
   function siguienteDe(t) {
@@ -388,27 +404,39 @@
       texto: 'Deshacer', fn: async () => { await Datos.guardar(...antes.map((a) => Object.assign(a, { modificada: ahoraIso() }))); await recargar(); },
     });
   }
-  function abrirMover(ids) {
+  /** Hoja de elegir día (Mover a / Pasar a Tareas). o: { titulo, texto, fechaActual, sinFecha, nota, alElegir(fecha) } */
+  function hojaFechas(o) {
     if ($('#mvTit')) return; // la pulsación larga y el menú del sistema llegan juntos
+    const hoy = hoyIso();
+    const ops = MOVER.map((x) => ({ v: x[0], txt: x[1], d: moverA(x[0], hoy, o.fechaActual) })).filter((x) => !o.fechaActual || x.d !== o.fechaActual);
+    if (navigator.vibrate) navigator.vibrate(20);
+    abrirHojaBase('<section class="sheet sheet-mover" role="dialog" aria-modal="true" aria-labelledby="mvTit"><header><h2 id="mvTit">' + esc(o.titulo) + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><p class="hint">' + esc(o.texto) + '</p>' +
+      '<div class="mv-ops">' + ops.map((x) => '<button type="button" class="opt mv" data-mv="' + x.v + '"><b>' + esc(x.txt) + '</b><small>' + esc(x.v === 'mas7' && o.fechaActual && o.fechaActual > hoy ? textoFecha(x.d, hoy) : fechaCorta(x.d)) + '</small></button>').join('') +
+      '<label class="opt mv mv-dia"><b>Elegir día</b><input type="date" id="mvFecha" min="' + hoy + '" value="' + esc(o.fechaActual && o.fechaActual >= hoy ? o.fechaActual : sumarDias(hoy, 2)) + '"></label>' +
+      (o.sinFecha ? '<button type="button" class="opt mv" data-mv="sin"><b>Sin fecha</b><small>' + esc(o.sinFecha) + '</small></button>' : '') + '</div>' +
+      (o.nota ? '<p class="hint">' + esc(o.nota) + '</p>' : '') +
+      '<div class="actions"><button type="button" class="btn primary" id="mvOk">' + esc(o.boton || 'Al día elegido') + '</button></div></div></section>');
+    const ir = (fecha) => { cerrarHoja(); o.alElegir(fecha); };
+    $('.mv-ops').onclick = (e) => { const b = e.target.closest('[data-mv]'); if (!b) return; ir(b.dataset.mv === 'sin' ? null : moverA(b.dataset.mv, hoy, o.fechaActual)); };
+    $('#mvOk').onclick = () => { const v = $('#mvFecha').value; if (!v) { toast('Elige un día'); return; } ir(v); };
+    setTimeout(() => { const b = $('.mv-ops [data-mv]'); if (b) b.focus(); }, 50);
+  }
+  function abrirMover(ids) {
     const ts = ids.map((id) => E.tareas.find((x) => x.id === id)).filter((t) => t && t.estado !== 'hecha');
     if (!ts.length) return;
     const hoy = hoyIso();
     const una = ts.length === 1 ? ts[0] : null;
     const repiten = ts.some((t) => t.repetir);
-    const ops = MOVER.map((o) => { const d = moverA(o[0], hoy, una ? una.fecha : null); return { v: o[0], txt: o[1], d }; })
-      .filter((o) => !una || o.d !== una.fecha);
-    if (navigator.vibrate) navigator.vibrate(20);
-    abrirHojaBase('<section class="sheet sheet-mover" role="dialog" aria-modal="true" aria-labelledby="mvTit"><header><h2 id="mvTit">' + (una ? 'Mover tarea' : 'Mover ' + ts.length + ' tareas') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
-      '<div class="sheet-body"><p class="hint">' + (una ? esc(corto(una.titulo, 60)) + (una.fecha ? ' · ' + esc(textoFecha(una.fecha, hoy)) : '') : 'Las atrasadas que apuntaste aquí. Las de tus apps se mueven en su app.') + '</p>' +
-      '<div class="mv-ops">' + ops.map((o) => '<button type="button" class="opt mv" data-mv="' + o.v + '"><b>' + esc(o.txt) + '</b><small>' + esc(o.v === 'mas7' && una && una.fecha > hoy ? textoFecha(o.d, hoy) : fechaCorta(o.d)) + '</small></button>').join('') +
-      '<label class="opt mv mv-dia"><b>Elegir día</b><input type="date" id="mvFecha" min="' + hoy + '" value="' + esc(una && una.fecha && una.fecha >= hoy ? una.fecha : sumarDias(hoy, 2)) + '"></label>' +
-      (repiten ? '' : '<button type="button" class="opt mv" data-mv="sin"><b>Sin fecha</b><small>quitar día</small></button>') + '</div>' +
-      '<p class="hint">Se mantienen la hora, el aviso y la repetición.' + (repiten ? ' Las que se repiten no pueden quedarse sin fecha.' : '') + '</p>' +
-      '<div class="actions"><button type="button" class="btn primary" id="mvOk">Mover al día elegido</button></div></div></section>');
-    const ir = (fecha) => { cerrarHoja(); mover(ts.map((t) => t.id), fecha); };
-    $('.mv-ops').onclick = (e) => { const b = e.target.closest('[data-mv]'); if (!b) return; ir(b.dataset.mv === 'sin' ? null : moverA(b.dataset.mv, hoy, una ? una.fecha : null)); };
-    $('#mvOk').onclick = () => { const v = $('#mvFecha').value; if (!v) { toast('Elige un día'); return; } ir(v); };
-    setTimeout(() => { const b = $('.mv-ops [data-mv]'); if (b) b.focus(); }, 50);
+    hojaFechas({
+      titulo: una ? 'Mover tarea' : 'Mover ' + ts.length + ' tareas',
+      texto: una ? corto(una.titulo, 60) + (una.fecha ? ' · ' + textoFecha(una.fecha, hoy) : '') : 'Las atrasadas que apuntaste aquí. Las de tus apps se mueven en su app.',
+      fechaActual: una ? una.fecha : null,
+      sinFecha: repiten ? '' : 'quitar día',
+      nota: 'Se mantienen la hora, el aviso y la repetición.' + (repiten ? ' Las que se repiten no pueden quedarse sin fecha.' : ''),
+      boton: 'Mover al día elegido',
+      alElegir: (f) => mover(ts.map((t) => t.id), f),
+    });
   }
 
   /* ---------- Hojas inferiores ---------- */
@@ -445,10 +473,12 @@
     const abiertoMas = !!t || !!(f.aviso != null || f.repetir || f.notas || f.subtareas.length);
     abrirHojaBase(
       '<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="hojaTit">' +
-      '<header><h2 id="hojaTit">' + (t ? 'Tarea' : 'Nueva tarea') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<header><h2 id="hojaTit">' + (t && t.enProyecto ? 'Tarea del proyecto' : t ? 'Tarea' : 'Nueva tarea') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
       '<form class="sheet-body" id="hojaForm" novalidate>' +
       '<label class="fld" id="fldTit"><span>Tarea</span><input type="text" id="fTit" maxlength="' + MAX_TITULO + '" autocomplete="off" enterkeyhint="done" value="' + esc(f.titulo) + '" placeholder="¿Qué hay que hacer?"><div class="msg" id="fTitMsg" hidden></div></label>' +
       '<fieldset class="fld"><legend>Categoría</legend><div class="chips wrap" id="fCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
+      (E.proys.length || f.proyecto ? '<label class="fld"><span>Proyecto</span><select id="fProy"><option value="">Ninguno</option>' + ordenarProyectos(E.proys.filter((p) => p.estado !== 'terminado' || p.id === f.proyecto)).map((p) => '<option value="' + esc(p.id) + '"' + (p.id === f.proyecto ? ' selected' : '') + '>' + esc(p.nombre) + (p.estado === 'pausa' ? ' (en pausa)' : p.estado === 'terminado' ? ' (terminado)' : '') + '</option>').join('') + '</select></label>' : '') +
+      (t && t.enProyecto && t.estado !== 'hecha' ? '<p class="hint">Está en su proyecto, sin día. Si le pones día pasa a Tareas.</p>' : '') +
       '<fieldset class="fld"><legend>Cuándo</legend><div class="grid3" id="fCuando">' + atajos.map((a) => '<button type="button" class="opt" data-v="' + a[0] + '" aria-pressed="' + (atajoActivo() === a[0]) + '">' + a[1] + '</button>').join('') + '</div>' +
       '<div class="grid2 fechahora" id="fFH"' + (f.fecha ? '' : ' hidden') + '><label class="fld"><span>Día</span><input type="date" id="fFecha" value="' + esc(f.fecha || '') + '"></label><label class="fld"><span>Hora (opcional)</span><input type="time" id="fHora" value="' + esc(f.hora || '') + '"></label></div></fieldset>' +
       '<fieldset class="fld"><legend>Prioridad</legend><div class="chips wrap" id="fPrio">' + [['Alta', '🔴'], ['Media', '🟠'], ['Baja', '🟢']].map((p) => '<button type="button" class="chip" data-v="' + p[0] + '" aria-pressed="' + (f.prioridad === p[0]) + '">' + p[1] + ' ' + p[0] + '</button>').join('') + '</div></fieldset>' +
@@ -576,6 +606,7 @@
       const ahora = ahoraIso();
       const nueva = t ? Object.assign({}, t, v.tarea, { modificada: ahora })
         : Object.assign({ id: nuevoId('ta'), destacada: false, estado: 'pendiente', hecha: null, orden: 0, creada: ahora, modificada: ahora }, v.tarea);
+      ligarProyecto(nueva, t, $('#fProy') ? $('#fProy').value || null : (t ? t.proyecto || null : null));
       try {
         await Datos.guardar(nueva);
         cerrarHoja();
@@ -587,6 +618,18 @@
       }
     };
     if (!t) $('#fTit').focus(); else $('.sheet .x').focus(); // al momento: en el PC se escribe nada más pulsar N
+  }
+
+  /** Proyecto elegido en la ficha: una tarea del proyecto con día pasa a Tareas; sin proyecto, es una tarea normal. */
+  function ligarProyecto(nueva, antes, pid) {
+    nueva.proyecto = pid;
+    if (!pid) { nueva.enProyecto = false; return; }
+    if (antes && antes.proyecto !== pid && antes.enProyecto) { // cambia de proyecto sin haber salido: al final de su lista
+      const it = itemsProyecto(pid, E.tareas).porHacer;
+      nueva.ordenP = it.length ? Math.max(...it.map((x) => x.ordenP || 0)) + 1 : 0;
+    }
+    if (nueva.enProyecto && nueva.fecha) { nueva.enProyecto = false; nueva.pasada = hoyIso(); }
+    if (!antes || !antes.proyecto) nueva.enProyecto = false; // una tarea que ya está en Tareas se liga sin salir de Tareas
   }
 
   /* ---------- S06 Categorías ---------- */
@@ -883,6 +926,231 @@
     if (!h0) $('#heNom').focus();
   }
 
+  /* ---------- S20 Proyectos ---------- */
+  const proyDe = (id) => E.proys.find((p) => p.id === id) || null;
+  const catProyectos = () => (E.cats.some((c) => c.id === 'proyectos') ? 'proyectos' : 'personal');
+  const ESTADO_TXT = { activo: 'Activo', pausa: 'En pausa', terminado: 'Terminado' };
+  const barraAvance = (a) => '<div class="pbar" role="img" aria-label="Avance ' + a.pct + ' %"><i style="width:' + a.pct + '%"></i></div>';
+  const PRIO_ICO = { Alta: '🔴', Media: '🟠', Baja: '🟢' };
+
+  function tarjetaProyecto(p, hoy, arrastrable) {
+    const a = avanceProyecto(p.id, E.tareas);
+    const sub = [];
+    if (p.estado === 'pausa') sub.push('<span class="pill">En pausa</span>');
+    if (p.estado === 'terminado' && p.terminado) sub.push('<span>✓ ' + esc(p.terminado.split('-').reverse().join('/')) + '</span>');
+    if (p.fechaObjetivo && p.estado !== 'terminado') sub.push(p.fechaObjetivo < hoy ? '<span class="pill late">🎯 ' + esc(textoFecha(p.fechaObjetivo, hoy)) + '</span>' : '<span>🎯 ' + esc(textoFecha(p.fechaObjetivo, hoy)) + '</span>');
+    if (a.porHacer) sub.push('<span>' + a.porHacer + ' por hacer</span>');
+    if (a.enTareas) sub.push('<span>' + a.enTareas + ' en Tareas</span>');
+    if (!a.total) sub.push('<span>sin tareas aún</span>');
+    return '<li class="pcard' + (E.pr.abierto === p.id ? ' sel' : '') + '" data-sort="' + esc(p.id) + '">' +
+      (arrastrable ? '<button type="button" class="asa" aria-label="Ordenar ' + esc(p.nombre) + ': arrastra o usa las flechas">⋮⋮</button>' : '') +
+      '<button type="button" class="pmain" data-pabrir="' + esc(p.id) + '"><b>' + esc(p.nombre) + '</b><span class="sub">' + sub.join('') + '</span>' + barraAvance(a) + '</button>' +
+      '<span class="ppct">' + (a.total ? a.pct + '%' : '—') + '</span></li>';
+  }
+  function htmlListaInner(hoy) {
+    if (!E.proys.length) return '<div class="empty">Aún no hay proyectos.<br>Un proyecto es algo grande sin fecha fija: apunta sus tareas, ordénalas y pásalas a Tareas cuando les toque.<br>Toca <b>+ Proyecto</b> para crear el primero.</div>';
+    const q = E.pr.q.trim();
+    const delEstado = ordenarProyectos(E.proys.filter((p) => p.estado === E.pr.filtro));
+    const ver = q ? buscarProyectos(delEstado, E.tareas, q, normal) : delEstado;
+    if (!ver.length) return '<div class="empty">' + (q ? 'Ningún proyecto ' + { activo: 'activo', pausa: 'en pausa', terminado: 'terminado' }[E.pr.filtro] + ' con «' + esc(q) + '».' : 'No hay proyectos ' + { activo: 'activos', pausa: 'en pausa', terminado: 'terminados' }[E.pr.filtro] + '.') + '</div>';
+    const arr = !q && E.pr.filtro !== 'terminado' && ver.length > 1;
+    return '<ul class="list plist" data-ordenar="proyectos">' + ver.map((p) => tarjetaProyecto(p, hoy, arr)).join('') + '</ul>' +
+      (arr ? '<p class="hint phint">Arrastra ⋮⋮ para ponerlos por orden de importancia.</p>' : '');
+  }
+  function htmlListaProyectos(hoy) {
+    const n = (e) => E.proys.filter((p) => p.estado === e).length;
+    return '<nav class="chips" aria-label="Filtrar proyectos">' + ESTADOS_P.map((e) => '<button class="chip" type="button" aria-pressed="' + (E.pr.filtro === e[0]) + '" data-pfiltro="' + e[0] + '">' + e[1] + (n(e[0]) ? ' <small>' + n(e[0]) + '</small>' : '') + '</button>').join('') + '</nav>' +
+      (E.proys.length ? '<label class="pbuscar"><span class="vh">Buscar proyecto</span><input type="search" id="pQ" placeholder="🔍 Buscar proyecto o tarea…" value="' + esc(E.pr.q) + '" autocomplete="off" enterkeyhint="search"></label>' : '') +
+      '<div id="pLista">' + htmlListaInner(hoy) + '</div>';
+  }
+  function filaItem(t, hoy) {
+    const eleg = E.pr.elegir;
+    const k = 't:' + t.id;
+    const subs = t.subtareas || [];
+    const pills = ['<span class="pill p-' + t.prioridad.toLowerCase() + '">' + PRIO_ICO[t.prioridad] + ' ' + t.prioridad + '</span>'];
+    if (subs.length) pills.push('<span>☑ ' + subs.filter((s) => estadoSub(s, t, E.tareas).hecha).length + '/' + subs.length + '</span>');
+    if (t.notas) pills.push('<span title="Tiene notas">📝</span>');
+    let h = '<li class="row pitem prio-' + t.prioridad.toLowerCase() + '" data-sort="' + esc(t.id) + '" data-pi="' + esc(t.id) + '"><div class="pi-line">' +
+      (eleg ? '<button type="button" class="check sq" role="checkbox" aria-checked="' + (E.pr.sel.indexOf(k) > -1) + '" aria-label="Elegir: ' + esc(t.titulo) + '" data-psel="' + esc(k) + '"></button>'
+        : '<button type="button" class="asa" aria-label="Ordenar ' + esc(t.titulo) + ': arrastra o usa las flechas">⋮⋮</button><button class="check" type="button" role="checkbox" aria-checked="false" aria-label="Completar: ' + esc(t.titulo) + '" data-pacc="check"></button>') +
+      '<div class="main"><button class="name" type="button" data-pacc="abrir">' + esc(t.titulo) + '</button><div class="sub">' + pills.join('') + '</div></div></div>';
+    if (subs.length) {
+      h += '<ul class="psubs">' + subs.map((s) => {
+        const es = estadoSub(s, t, E.tareas);
+        const kk = 's:' + t.id + ':' + s.id;
+        const lig = es.ligada && es.ligada.estado !== 'hecha';
+        const marca = eleg && !es.hecha && !es.ligada
+          ? '<button type="button" class="check sq" role="checkbox" aria-checked="' + (E.pr.sel.indexOf(kk) > -1) + '" aria-label="Elegir subtarea: ' + esc(s.texto) + '" data-psel="' + esc(kk) + '"></button>'
+          : '<button type="button" class="check" role="checkbox" aria-checked="' + es.hecha + '" aria-label="' + (es.hecha ? 'Desmarcar: ' : 'Hecha: ') + esc(s.texto) + '" data-psub="' + esc(s.id) + '"' + (eleg ? ' disabled' : '') + '></button>';
+        return '<li class="psub' + (es.hecha ? ' done' : '') + '">' + marca + '<span class="ptxt">' + esc(s.texto) + '</span>' +
+          (lig ? '<span class="pill src">→ Tareas' + (es.ligada.fecha ? ' · ' + esc(textoFecha(es.ligada.fecha, hoy)) : '') + '</span>' : '') + '</li>';
+      }).join('') + '</ul>';
+    }
+    return h + '</li>';
+  }
+  function htmlProyecto(p, hoy) {
+    const a = avanceProyecto(p.id, E.tareas);
+    const it = itemsProyecto(p.id, E.tareas);
+    const sub = ['<span class="pill' + (p.estado === 'activo' ? ' src' : '') + '">' + ESTADO_TXT[p.estado] + '</span>'];
+    if (p.fechaObjetivo) sub.push(p.fechaObjetivo < hoy && p.estado !== 'terminado' ? '<span class="pill late">🎯 ' + esc(textoFecha(p.fechaObjetivo, hoy)) + '</span>' : '<span>🎯 ' + esc(textoFecha(p.fechaObjetivo, hoy)) + '</span>');
+    let h = ancho() ? '' : '<button type="button" class="volver" data-pvolver="1">‹ Proyectos</button>';
+    h += '<div class="card phead"><div class="phead-top"><h2>' + esc(p.nombre) + '</h2><button type="button" class="btn small" data-peditar="' + esc(p.id) + '">Editar</button></div>' +
+      '<div class="sub">' + sub.join('') + '</div>' +
+      (p.objetivo ? '<p class="pobj">' + esc(p.objetivo) + '</p>' : '') +
+      '<div class="pavance">' + barraAvance(a) + '<span>' + (a.total ? a.hechas + ' de ' + a.total + ' · ' + a.pct + ' %' : 'sin tareas') + '</span></div>' +
+      (p.notas ? '<details class="pnotas"><summary>Notas</summary><p>' + esc(p.notas).replace(/\n/g, '<br>') + '</p></details>' : '') + '</div>';
+    if (!E.pr.elegir) h += '<form class="add-sub padd" id="piForm"><input type="text" id="piNueva" maxlength="' + MAX_TITULO + '" placeholder="Añadir tarea al proyecto" aria-label="Nueva tarea del proyecto" enterkeyhint="enter" autocomplete="off"><button type="submit" class="btn" aria-label="Añadir tarea">+</button></form>';
+    h += '<h2 class="day">Por hacer <span>' + it.porHacer.length + (it.porHacer.length && !E.pr.elegir ? ' <button type="button" class="mover-todas pasar" data-pelegir="1">Pasar a Tareas…</button>' : '') + '</span></h2>';
+    if (E.pr.elegir) h += '<p class="hint">Marca las tareas o subtareas que quieres pasar y pulsa «Pasar a Tareas». Una tarea pasa con sus subtareas dentro.</p>';
+    h += it.porHacer.length ? '<ul class="list pitems" data-ordenar="items">' + it.porHacer.map((t) => filaItem(t, hoy)).join('') + '</ul>' + (it.porHacer.length > 1 && !E.pr.elegir ? '<p class="hint phint">La de arriba es la siguiente que toca: ordénalas arrastrando ⋮⋮.</p>' : '')
+      : '<div class="empty small">' + (a.total ? 'Nada pendiente aquí: lo que queda está en Tareas o hecho.' : 'Apunta arriba las tareas del proyecto. Después las ordenas y las pasas a Tareas cuando les toque.') + '</div>';
+    if (it.enTareas.length) h += '<h2 class="day">En Tareas <span>' + it.enTareas.length + '</span></h2><ul class="list">' + it.enTareas.map((t) => filaTarea(t, hoy, { sinProyecto: true })).join('') + '</ul>';
+    if (it.hechas.length) h += '<h2 class="day"><button type="button" class="fold" data-pverhechas="1" aria-expanded="' + E.pr.verHechas + '">Hechas' + (E.pr.verHechas ? ' ▾' : ' ▸') + '</button> <span>' + it.hechas.length + '</span></h2>' +
+      (E.pr.verHechas ? '<ul class="list">' + it.hechas.map((t) => filaTarea(t, hoy, { sinProyecto: true })).join('') + '</ul>' : '');
+    if (E.pr.elegir) {
+      const n = E.pr.sel.length;
+      h += '<div class="selbar" role="region" aria-label="Pasar a Tareas"><span>' + n + (n === 1 ? ' elegida' : ' elegidas') + '</span><button type="button" class="btn" data-pcancelar="1">Cancelar</button><button type="button" class="btn primary" data-ppasar="1"' + (n ? '' : ' disabled') + '>Pasar a Tareas</button></div>';
+    }
+    return h;
+  }
+  function pintarProyectos() {
+    const hoy = hoyIso();
+    const p = E.pr.abierto ? proyDe(E.pr.abierto) : null;
+    if (!p) { E.pr.abierto = null; E.pr.elegir = false; E.pr.sel = []; }
+    let h;
+    if (ancho()) h = '<div class="dos dos-p"><div class="col-lista">' + htmlListaProyectos(hoy) + '</div><section class="col-lado col-proy" aria-label="Proyecto abierto">' + (p ? htmlProyecto(p, hoy) : '<div class="empty">Elige un proyecto para ver y ordenar sus tareas.</div>') + '</section></div>';
+    else h = p ? htmlProyecto(p, hoy) : htmlListaProyectos(hoy);
+    $('#view').innerHTML = h;
+  }
+  function abrirDetalle(id) {
+    E.pr.abierto = id; E.pr.elegir = false; E.pr.sel = []; E.pr.verHechas = false;
+    pintar();
+    if (!ancho()) window.scrollTo(0, 0);
+  }
+
+  async function nuevoItem(texto) {
+    const p = proyDe(E.pr.abierto);
+    const titulo = String(texto || '').replace(/\s+/g, ' ').trim().slice(0, MAX_TITULO);
+    if (!p || !titulo) return;
+    const ahora = ahoraIso();
+    const it = itemsProyecto(p.id, E.tareas).porHacer;
+    const t = {
+      id: nuevoId('ta'), titulo, categoria: catProyectos(), fecha: null, hora: null, prioridad: 'Media', aviso: null, repetir: null, notas: '', subtareas: [],
+      destacada: false, estado: 'pendiente', hecha: null, orden: 0, creada: ahora, modificada: ahora,
+      proyecto: p.id, enProyecto: true, ordenP: it.length ? Math.max(...it.map((x) => x.ordenP || 0)) + 1 : 0,
+    };
+    await Datos.guardar(t);
+    await recargar();
+    const i = $('#piNueva'); if (i) i.focus();
+  }
+  async function tocarSub(tid, sid) {
+    const t = E.tareas.find((x) => x.id === tid); if (!t) return;
+    const s = (t.subtareas || []).find((x) => x.id === sid); if (!s) return;
+    const es = estadoSub(s, t, E.tareas);
+    if (es.ligada) { await completar(es.ligada.id); return; } // la subtarea vive en Tareas: se marca allí
+    s.hecha = !s.hecha;
+    await Datos.guardar(t);
+    pintar();
+  }
+  function pasarElegidas() {
+    const p = proyDe(E.pr.abierto);
+    const sel = E.pr.sel.slice();
+    if (!p || !sel.length) return;
+    hojaFechas({
+      titulo: sel.length === 1 ? 'Pasar a Tareas' : 'Pasar ' + sel.length + ' a Tareas',
+      texto: p.nombre + ': ¿para cuándo? Seguirán ligadas al proyecto.',
+      fechaActual: null, sinFecha: 'a Tareas, sin día', boton: 'Pasar al día elegido',
+      alElegir: async (fecha) => {
+        const hoy = hoyIso();
+        const r = pasarATareas(sel, E.tareas, fecha, hoy, ahoraIso(), nuevoId);
+        if (!r.cambiadas.length) { toast('Nada que pasar'); return; }
+        const originales = r.cambiadas.map((c) => E.tareas.find((t) => t.id === c.id)).filter(Boolean).map((t) => JSON.parse(JSON.stringify(t)));
+        const nuevas = r.cambiadas.filter((c) => !E.tareas.some((t) => t.id === c.id)).map((c) => c.id);
+        const n = r.cambiadas.filter((c) => !c.enProyecto && c.pasada === hoy).length;
+        await Datos.guardar(...r.cambiadas);
+        E.pr.elegir = false; E.pr.sel = [];
+        await recargar();
+        toast((n === 1 ? 'Pasada a Tareas: ' : n + ' pasadas a Tareas: ') + (fecha ? textoFecha(fecha, hoy) : 'sin día'), {
+          texto: 'Deshacer', fn: async () => { await Datos.guardar(...originales); if (nuevas.length) await Datos.borrar(...nuevas); await recargar(); },
+        });
+      },
+    });
+  }
+  async function guardarOrden(ul) {
+    const ids = Array.from(ul.children).filter((x) => x.dataset && x.dataset.sort).map((x) => x.dataset.sort);
+    if (ul.dataset.ordenar === 'proyectos') {
+      const todos = ordenarProyectos(E.proys.filter((p) => p.estado !== 'terminado'));
+      const ps = reordenar(todos, ids, 'orden').map((c) => Object.assign(proyDe(c.id), { orden: c.orden }));
+      if (ps.length) await Datos.guardarProyectos(...ps);
+    } else {
+      const it = itemsProyecto(E.pr.abierto, E.tareas).porHacer;
+      const ts = reordenar(it, ids, 'ordenP').map((c) => Object.assign(E.tareas.find((t) => t.id === c.id), { ordenP: c.orden }));
+      if (ts.length) await Datos.guardar(...ts);
+    }
+    pintar();
+  }
+
+  /* ---------- S21 Ficha de proyecto ---------- */
+  function abrirProyecto(id) {
+    const p = id ? proyDe(id) : null;
+    const f = p ? Object.assign({}, p) : { nombre: '', objetivo: '', notas: '', fechaObjetivo: null, estado: 'activo' };
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="prTit"><header><h2 id="prTit">' + (p ? 'Proyecto' : 'Nuevo proyecto') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<form class="sheet-body" id="prForm" novalidate>' +
+      '<label class="fld" id="fldPrNom"><span>Nombre</span><input type="text" id="prNom" maxlength="120" autocomplete="off" enterkeyhint="done" value="' + esc(f.nombre) + '" placeholder="Ej.: Placas solares en la nave"><div class="msg" id="prMsg" hidden></div></label>' +
+      '<label class="fld"><span>Objetivo: qué quieres conseguir</span><input type="text" id="prObj" maxlength="300" autocomplete="off" value="' + esc(f.objetivo) + '"></label>' +
+      '<fieldset class="fld"><legend>Estado</legend><div class="seg" id="prEst">' + ESTADOS_P.map((e) => '<button type="button" data-v="' + e[0] + '" aria-pressed="' + (f.estado === e[0]) + '">' + e[2] + '</button>').join('') + '</div></fieldset>' +
+      '<fieldset class="fld"><legend>Fecha objetivo (opcional)</legend><div class="prfecha"><input type="date" id="prFecha" aria-label="Fecha objetivo" value="' + esc(f.fechaObjetivo || '') + '"><button type="button" class="btn" id="prSinFecha">Sin fecha</button></div></fieldset>' +
+      '<label class="fld"><span>Notas</span><textarea id="prNotas" rows="4" maxlength="4000" placeholder="Ideas, enlaces, teléfonos, presupuestos…">' + esc(f.notas) + '</textarea></label>' +
+      '<div class="actions' + (p ? ' two' : '') + '">' + (p ? '<button type="button" class="btn danger" id="prBorrar">Borrar</button>' : '') + '<button type="submit" class="btn primary" id="prGuardar">' + (p ? 'Guardar' : 'Crear proyecto') + '</button></div></form></section>');
+    $('#prEst').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.estado = b.dataset.v; elegir($('#prEst'), f.estado); } };
+    $('#prSinFecha').onclick = () => { $('#prFecha').value = ''; };
+    $('#prNom').oninput = () => { $('#fldPrNom').classList.remove('err'); $('#prMsg').hidden = true; };
+    if (p) {
+      const bb = $('#prBorrar');
+      bb.onclick = async () => {
+        const items = E.tareas.filter((t) => t.proyecto === p.id);
+        const quitar = items.filter((t) => t.enProyecto && t.estado !== 'hecha');
+        if (!bb.classList.contains('armed')) {
+          bb.classList.add('armed'); bb.textContent = quitar.length ? 'Toca otra vez: se borran ' + quitar.length + ' por hacer' : 'Toca otra vez para borrar';
+          setTimeout(() => { if (document.body.contains(bb)) { bb.classList.remove('armed'); bb.textContent = 'Borrar'; } }, 4000);
+          return;
+        }
+        const copiaP = JSON.parse(JSON.stringify(p));
+        const copias = items.map((t) => JSON.parse(JSON.stringify(t)));
+        const resto = items.filter((t) => quitar.indexOf(t) < 0).map((t) => Object.assign({}, t, { proyecto: null, enProyecto: false }));
+        if (quitar.length) await Datos.borrar(...quitar.map((t) => t.id));
+        if (resto.length) await Datos.guardar(...resto);
+        await Datos.borrarProyecto(p.id);
+        cerrarHoja();
+        E.pr.abierto = null;
+        await recargar();
+        toast('Proyecto borrado' + (resto.length ? ' (sus tareas de Tareas se quedan)' : ''), { texto: 'Deshacer', fn: async () => { await Datos.guardarProyectos(copiaP); if (copias.length) await Datos.guardar(...copias); await recargar(); } });
+      };
+    }
+    let guardando = false;
+    $('#prForm').onsubmit = async (e) => {
+      e.preventDefault();
+      if (guardando) return;
+      f.nombre = $('#prNom').value; f.objetivo = $('#prObj').value; f.notas = $('#prNotas').value; f.fechaObjetivo = $('#prFecha').value || null;
+      const v = validarProyecto(f);
+      if (!v.ok) { $('#fldPrNom').classList.add('err'); const m = $('#prMsg'); m.textContent = v.error; m.hidden = false; $('#prNom').focus(); return; }
+      guardando = true;
+      const hoy = hoyIso(), ahora = ahoraIso();
+      const nuevo = p ? Object.assign({}, p, v.proyecto) : Object.assign({ id: nuevoId('pr'), orden: E.proys.length ? Math.min(...E.proys.map((x) => x.orden || 0)) - 1 : 0, creada: ahora }, v.proyecto);
+      nuevo.terminado = nuevo.estado === 'terminado' ? (p && p.estado === 'terminado' && p.terminado ? p.terminado : hoy) : null;
+      try {
+        await Datos.guardarProyectos(nuevo);
+        cerrarHoja();
+        E.pr.filtro = nuevo.estado;
+        if (!p) { E.pr.abierto = nuevo.id; E.pr.q = ''; E.pr.elegir = false; E.pr.sel = []; }
+        await recargar();
+        toast(!p ? 'Proyecto creado: apunta sus tareas' : nuevo.estado === 'terminado' && p.estado !== 'terminado' ? '🎉 Proyecto terminado' : 'Proyecto guardado');
+        if (!p) { const i = $('#piNueva'); if (i) i.focus(); }
+      } catch (err) { guardando = false; toast('No se pudo guardar: ' + (err && err.message ? err.message : err)); }
+    };
+    if (!p) $('#prNom').focus(); else $('.sheet .x').focus();
+  }
+
   /* ---------- S15 Resumen ---------- */
   function registros() { return hechasTodas(E.tareas, E.org.hechas); }
   function pintarResumen() {
@@ -927,6 +1195,16 @@
       '<div class="bars-x' + (bs.length > 12 ? ' dense' : '') + '" style="--n:' + bs.length + '">' + bs.map((b, i) => '<span>' + (bs.length > 12 && i % 5 && i !== bs.length - 1 ? '' : esc(b.etiqueta)) + (bs.length <= 12 ? '<br><b>' + b.total + '</b>' : '') + '</span>').join('') + '</div>' +
       (catsUsadas.length ? '<div class="legend">' + catsOrden().filter((c) => catsUsadas.indexOf(c.id) > -1).map((c) => '<span class="c-' + c.color + '">' + esc(c.nombre) + '</span>').join('') + '</div>' : '<p class="hint">Aún no hay tareas hechas en este periodo.</p>') + '</div>';
     h += '<div class="res-grid">';
+    // Proyectos activos: avance y movimiento en el periodo
+    const activos = ordenarProyectos(E.proys.filter((p) => p.estado === 'activo'));
+    if (activos.length) {
+      h += '<div class="card"><h3>Proyectos activos <span>avance · ' + nomP + '</span></h3>' + activos.slice(0, 10).map((p) => {
+        const a = avanceProyecto(p.id, E.tareas);
+        const m = semanaProyecto(p.id, E.tareas, r.desde, r.hasta);
+        return '<button type="button" class="pres" data-pir="' + esc(p.id) + '"><span class="pres-top"><b>' + esc(p.nombre) + '</b><span>' + (a.total ? a.pct + ' %' : '—') + '</span></span>' + barraAvance(a) +
+          '<small>' + (m.sacadas || m.hechas ? m.sacadas + (m.sacadas === 1 ? ' sacada' : ' sacadas') + ' a Tareas · ' + m.hechas + (m.hechas === 1 ? ' hecha' : ' hechas') : 'sin movimiento ' + nomP) + (a.total ? ' · ' + a.hechas + ' de ' + a.total : '') + '</small></button>';
+      }).join('') + (activos.length > 10 ? '<p class="hint">Y ' + (activos.length - 10) + ' más en la pestaña Proyectos.</p>' : '') + '</div>';
+    }
     // Por categoría
     const porCat = catsOrden().map((c) => ({ c, hechas: enP.filter((x) => x.categoria === c.id).length, pend: pend.filter((t) => t.categoria === c.id).length })).filter((x) => x.hechas || x.pend);
     if (porCat.length) {
@@ -1006,7 +1284,7 @@
     clearTimeout(envioT);
     envioT = setTimeout(juntar, 2500);
   }
-  const estadoLocal = () => ({ tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, objetivo: E.objetivo, borrados: E.borrados });
+  const estadoLocal = () => ({ tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, proyectos: E.proys, objetivo: E.objetivo, borrados: E.borrados });
   function leerCopia(texto) {
     if (!texto) return null;
     const est = JSON.parse(texto);
@@ -1015,10 +1293,11 @@
   }
   /** Escribe en este aparato el estado juntado (sin sellar de nuevo ni avisar de cambio). */
   async function aplicarEstado(est) {
-    await tx(['tareas', 'categorias', 'habitos', 'marcas'], 'readwrite', async (t) => {
-      const st = t.objectStore('tareas'), sc = t.objectStore('categorias'), sh = t.objectStore('habitos'), sm = t.objectStore('marcas');
-      await Promise.all([st, sh, sm].map((x) => pedir(x.clear())).concat(est.categorias && est.categorias.length ? [pedir(sc.clear())] : []));
+    await tx(['tareas', 'categorias', 'habitos', 'marcas', 'proyectos'], 'readwrite', async (t) => {
+      const st = t.objectStore('tareas'), sc = t.objectStore('categorias'), sh = t.objectStore('habitos'), sm = t.objectStore('marcas'), sp = t.objectStore('proyectos');
+      await Promise.all([st, sh, sm, sp].map((x) => pedir(x.clear())).concat(est.categorias && est.categorias.length ? [pedir(sc.clear())] : []));
       await Promise.all((est.tareas || []).map((x) => pedir(st.put(x)))
+        .concat((est.proyectos || []).map((x) => pedir(sp.put(x))))
         .concat((est.categorias || []).map((x) => pedir(sc.put(x))))
         .concat((est.habitos || []).map((x) => pedir(sh.put(x))))
         .concat((est.marcas || []).map((x) => pedir(sm.put(x)))));
@@ -1026,7 +1305,8 @@
     E.borrados = est.borrados || {};
     await Crudo.fijarAjuste('borrados', E.borrados);
     if (est.objetivo) { E.objetivo = Object.assign({}, OBJETIVO_DEF, est.objetivo); await Crudo.fijarAjuste('objetivo', E.objetivo); }
-    E.tareas = await Crudo.todas(); E.cats = await Crudo.categorias(); E.habs = await Crudo.habitos(); E.marcas = await Crudo.marcas();
+    E.tareas = await Crudo.todas(); E.cats = await Crudo.categorias(); E.habs = await Crudo.habitos(); E.marcas = await Crudo.marcas(); E.proys = await Crudo.proyectos();
+    if (E.pr.abierto && !E.proys.some((p) => p.id === E.pr.abierto)) { E.pr.abierto = null; E.pr.sel = []; E.pr.elegir = false; }
   }
   function paqueteSubida(est) {
     const hoy = hoyIso();
@@ -1037,7 +1317,7 @@
       return {
         version: VERSION_APP,
         estado: JSON.stringify(Object.assign({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso() }, est)),
-        tablas: tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy)),
+        tablas: tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy), [tablaProyectos(est.proyectos || [], E.tareas)]),
         cal: calendarioCopia(E.tareas, E.cats),
         calHabitos: E.habs.filter((x) => !x.archivado && x.aviso).map((x) => ({ id: x.id, nombre: x.nombre, icono: x.icono, aviso: x.aviso, inicio: x.inicio > hoy ? x.inicio : hoy, frecuencia: x.frecuencia, texto: textoFrecuencia(x.frecuencia) })),
       };
@@ -1156,7 +1436,7 @@
         '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Juntar ahora</button></div>' +
         '<div class="sep"></div><h3>Volver a la copia de la hoja</h3><p class="hint">Descarta lo de este aparato que no esté en la hoja y se queda con la copia común. Úsalo solo si algo se ha liado en este aparato.</p>' +
         '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Volver a la copia de la hoja…</button></div>' : '') +
-      '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-4</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
+      '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-5</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
     const msg = (t, err) => { const m = $('#ajMsg'); m.textContent = t; m.classList.toggle('warn', !!err); };
     $('#ajProbar').onclick = async () => {
       const url = $('#ajUrl').value.trim(), clave = $('#ajClave').value.trim();
@@ -1208,10 +1488,11 @@
     const pinta = () => {
       const q = normal($('#buQ').value.trim());
       const hoy = hoyIso();
-      if (q.length < 2) { $('#buRes').innerHTML = '<p class="hint">Escribe al menos 2 letras. Busca en tus tareas (también las hechas) y en las de Asesor, Gestión fincas y AgroServicios.</p>'; return; }
+      if (q.length < 2) { $('#buRes').innerHTML = '<p class="hint">Escribe al menos 2 letras. Busca en tus tareas (también las hechas y las de tus proyectos) y en las de Asesor, Gestión fincas y AgroServicios.</p>'; return; }
       const palabras = q.split(/\s+/);
-      const res = visibles().filter((t) => {
-        const txt = normal([t.titulo, t.notas, t.detalle, t.tipo, (t.subtareas || []).map((x) => x.texto).join(' '), catDe(t.categoria).nombre].join(' '));
+      const res = E.tareas.concat(E.org.pendientes, E.org.hechas).filter((t) => {
+        const pr = t.proyecto ? proyDe(t.proyecto) : null;
+        const txt = normal([t.titulo, t.notas, t.detalle, t.tipo, (t.subtareas || []).map((x) => x.texto).join(' '), catDe(t.categoria).nombre, pr ? pr.nombre : ''].join(' '));
         return palabras.every((p) => txt.indexOf(p) > -1);
       }).sort((a, b) => (a.estado === b.estado ? ordenTareas(a, b) : a.estado === 'hecha' ? 1 : -1));
       $('#buRes').innerHTML = res.length ? '<p class="hint">' + res.length + (res.length === 1 ? ' resultado' : ' resultados') + (res.length > 60 ? ' (se ven 60)' : '') + '</p><ul class="list">' + res.slice(0, 60).map((t) => filaTarea(t, hoy)).join('') + '</ul>' : '<div class="empty">Sin resultados.</div>';
@@ -1236,20 +1517,22 @@
     if ($('#sheetRoot').innerHTML) return; // con un panel abierto solo vale Esc (lo gestiona el panel)
     const k = e.key;
     const ir = (tab) => { E.tab = tab; pintar(); window.scrollTo(0, 0); };
-    if (k === 'n' || k === 'N') { e.preventDefault(); abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); }
+    if ((k === 'n' || k === 'N') && E.tab === 'proyectos') { e.preventDefault(); if (E.pr.abierto && $('#piNueva')) $('#piNueva').focus(); else abrirProyecto(null); }
+    else if (k === 'n' || k === 'N') { e.preventDefault(); abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); }
     else if (k === 'h' || k === 'H') { e.preventDefault(); if (E.tab !== 'habitos') ir('habitos'); editarHabito(null); }
     else if (k === '/') { e.preventDefault(); abrirBuscar(); }
-    else if (k >= '1' && k <= '4') { e.preventDefault(); ir(['tareas', 'habitos', 'calendario', 'resumen'][Number(k) - 1]); }
+    else if (k >= '1' && k <= '5') { e.preventDefault(); ir(['tareas', 'habitos', 'calendario', 'proyectos', 'resumen'][Number(k) - 1]); }
   });
 
   /* ---------- Eventos ---------- */
   document.querySelector('.tabs').addEventListener('click', (e) => {
     const b = e.target.closest('.tab'); if (!b) return;
+    if (b.dataset.tab === 'proyectos' && E.tab === 'proyectos') { E.pr.abierto = null; E.pr.elegir = false; E.pr.sel = []; } // volver a la lista
     E.tab = b.dataset.tab;
     pintar();
     window.scrollTo(0, 0);
   });
-  $('#fab').addEventListener('click', () => { if (E.tab === 'habitos') editarHabito(null); else abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); });
+  $('#fab').addEventListener('click', () => { if (E.tab === 'habitos') editarHabito(null); else if (E.tab === 'proyectos') abrirProyecto(null); else abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); });
   $('#top').addEventListener('click', (e) => {
     if (e.target.closest('#btnCats')) abrirCategorias();
     if (e.target.closest('#btnObj')) abrirObjetivo();
@@ -1260,6 +1543,7 @@
   });
   let largoHecho = false, largoTs = 0, filaLarga = false;
   $('#view').addEventListener('click', (e) => {
+    if (clicProyectos(e)) return;
     const hz = e.target.closest('[data-horiz]');
     if (hz) { E.horizonte = Number(hz.dataset.horiz); E.verLejos = false; pintar(); Crudo.fijarAjuste('horizonte', E.horizonte).catch(() => {}); return; }
     const vl = e.target.closest('[data-verlejos]');
@@ -1310,6 +1594,81 @@
     if (acc.dataset.acc === 'check') completar(id);
     else if (acc.dataset.acc === 'star') destacar(id);
     else if (acc.dataset.acc === 'abrir') { if (id.indexOf('org') === 0) abrirOrg(id); else abrirTarea(id); }
+  });
+  /* Proyectos: toques, arrastrar ⋮⋮, flechas, añadir y buscar */
+  function clicProyectos(e) {
+    const q = (sel) => e.target.closest(sel);
+    let b;
+    if (q('.asa')) return true; // el asa solo arrastra
+    if ((b = q('[data-pfiltro]'))) { E.pr.filtro = b.dataset.pfiltro; pintar(); return true; }
+    if ((b = q('[data-pabrir]'))) { abrirDetalle(b.dataset.pabrir); return true; }
+    if (q('[data-pvolver]')) { E.pr.abierto = null; E.pr.elegir = false; E.pr.sel = []; pintar(); window.scrollTo(0, 0); return true; }
+    if ((b = q('[data-peditar]'))) { abrirProyecto(b.dataset.peditar); return true; }
+    if (q('[data-pelegir]')) { E.pr.elegir = true; E.pr.sel = []; pintar(); return true; }
+    if (q('[data-pcancelar]')) { E.pr.elegir = false; E.pr.sel = []; pintar(); return true; }
+    if (q('[data-ppasar]')) { pasarElegidas(); return true; }
+    if (q('[data-pverhechas]')) { E.pr.verHechas = !E.pr.verHechas; pintar(); return true; }
+    if ((b = q('[data-pir]'))) { E.tab = 'proyectos'; abrirDetalle(b.dataset.pir); return true; }
+    if ((b = q('[data-psel]'))) {
+      const k = b.dataset.psel; const i = E.pr.sel.indexOf(k);
+      if (i > -1) E.pr.sel.splice(i, 1); else E.pr.sel.push(k);
+      pintar();
+      const otra = document.querySelector('[data-psel="' + CSS.escape(k) + '"]'); if (otra) otra.focus();
+      return true;
+    }
+    if ((b = q('[data-psub]'))) { tocarSub(b.closest('[data-pi]').dataset.pi, b.dataset.psub); return true; }
+    if ((b = q('[data-pacc]'))) {
+      const id = b.closest('[data-pi]').dataset.pi;
+      if (b.dataset.pacc === 'check') completar(id); else abrirTarea(id);
+      return true;
+    }
+    return false;
+  }
+  $('#view').addEventListener('submit', (e) => {
+    if (e.target.id !== 'piForm') return;
+    e.preventDefault();
+    const i = $('#piNueva'); const v = i.value; i.value = '';
+    nuevoItem(v);
+  });
+  $('#view').addEventListener('input', (e) => {
+    if (e.target.id !== 'pQ') return;
+    E.pr.q = e.target.value;
+    $('#pLista').innerHTML = htmlListaInner(hoyIso());
+  });
+  let arr = null;
+  $('#view').addEventListener('pointerdown', (e) => {
+    const asa = e.target.closest('.asa'); if (!asa || e.button > 0) return;
+    const li = asa.closest('[data-sort]'); const ul = li && li.parentElement;
+    if (!ul || !ul.dataset.ordenar) return;
+    e.preventDefault();
+    try { asa.setPointerCapture(e.pointerId); } catch (_) { /* sin captura también vale */ }
+    arr = { ul, li, y0: e.clientY, movido: false };
+    li.classList.add('arrastrando');
+  });
+  $('#view').addEventListener('pointermove', (e) => {
+    if (!arr) return;
+    e.preventDefault();
+    const y = e.clientY;
+    if (Math.abs(y - arr.y0) > 4) arr.movido = true;
+    const hermanos = Array.from(arr.ul.children).filter((x) => x !== arr.li && x.dataset && x.dataset.sort);
+    let antes = null;
+    for (const x of hermanos) { const r = x.getBoundingClientRect(); if (y < r.top + r.height / 2) { antes = x; break; } }
+    if (antes) { if (arr.li.nextElementSibling !== antes) arr.ul.insertBefore(arr.li, antes); }
+    else if (arr.ul.lastElementChild !== arr.li) arr.ul.appendChild(arr.li);
+    if (y < 80) window.scrollBy(0, -14); else if (y > window.innerHeight - 100) window.scrollBy(0, 14);
+  });
+  const finArrastre = () => { if (!arr) return; const a = arr; arr = null; a.li.classList.remove('arrastrando'); if (a.movido) guardarOrden(a.ul); };
+  ['pointerup', 'pointercancel'].forEach((ev) => $('#view').addEventListener(ev, finArrastre));
+  $('#view').addEventListener('keydown', (e) => {
+    const asa = e.target.closest && e.target.closest('.asa');
+    if (!asa || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    e.preventDefault();
+    const li = asa.closest('[data-sort]'); const ul = li.parentElement;
+    const otro = e.key === 'ArrowUp' ? li.previousElementSibling : li.nextElementSibling;
+    if (!otro || !otro.dataset.sort) return;
+    if (e.key === 'ArrowUp') ul.insertBefore(li, otro); else ul.insertBefore(otro, li);
+    const id = li.dataset.sort;
+    guardarOrden(ul).then(() => { const a = document.querySelector('[data-sort="' + CSS.escape(id) + '"] > .asa, [data-sort="' + CSS.escape(id) + '"] .pi-line > .asa'); if (a) a.focus(); });
   });
   // Mantener pulsado el botón de un hábito: saltar, «no» o cantidad
   let largoT = null;

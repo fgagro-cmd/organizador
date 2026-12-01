@@ -5,6 +5,13 @@ App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tu
 Versión 0.5.1.
 
 ## Qué hace ya
+- **Proyectos** (0.6.0, cuarta pestaña):
+  - Un proyecto es una tarea grande sin fecha fija: nombre, objetivo, notas, fecha objetivo opcional, estado (activo, en pausa, terminado) y barra de avance.
+  - Dentro, sus tareas con subtareas y prioridad. Se ordenan arrastrando ⋮⋮ (o con las flechas en el PC): la de arriba es la siguiente que toca.
+  - «Pasar a Tareas…»: marcas tareas o subtareas sueltas y eliges el día. Salen en Tareas con la categoría Proyectos y la etiqueta 📁 del proyecto, siguen ligadas y al completarlas cuentan en el proyecto. Con «Deshacer».
+  - Lo que se tacha dentro del proyecto también cuenta para el objetivo del Resumen.
+  - Una tarea que ya tienes se mete en un proyecto desde su ficha («Proyecto»).
+  - Filtro Activos / En pausa / Terminados y buscador (también busca en sus tareas). Proyectos activos en el Resumen.
 - **Tareas**:
   - Lista agrupada en Atrasadas, Hoy, Mañana, Esta semana, Más adelante, Sin fecha y Hechas hoy.
   - «Ver» 7 días · 15 días (de partida) · 1 mes · 2 meses · Todo: lo que queda más lejos no sale en la lista, aunque sigue en el Calendario y en el buscador. Al final de la lista, «+ N tareas a partir del …» las enseña. Cada aparato recuerda su elección.
@@ -53,7 +60,7 @@ Versión 0.5.1.
   - Pestañas en una columna a la izquierda.
   - Fichas y formularios en un panel a la derecha (Esc lo cierra).
   - Desde 1024 px: Tareas con el calendario del mes al lado, y Hábitos y Resumen a dos columnas.
-- **Teclado**: **N** nueva tarea · **H** nuevo hábito · **/** buscar · **1-4** pestañas · **Esc** cerrar.
+- **Teclado**: **N** nueva tarea · **H** nuevo hábito · **/** buscar · **1-5** pestañas · **Esc** cerrar.
 - **Buscar** (🔍 o **/**): en tus tareas, también las hechas, y en las de tus apps.
 
 ## Datos
@@ -87,6 +94,10 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
    - Una app anterior a la 0.5.0 ya no puede subir: la hoja le pide que se actualice.
 4. Después, la tablet y el PC (apartado anterior).
 
+### Paso a la 0.6.0 (proyectos)
+- No hace falta tocar el script: los proyectos viajan entre aparatos con la copia común.
+- Opcional, para ver la pestaña «Proyectos» en la hoja: en `Codigo.gs` añade `, 'Proyectos'` al final de la lista `PERMITIDAS` y publica una nueva versión.
+
 Cuando cambie `Codigo.gs`:
 1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
@@ -101,6 +112,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py` y `aparatos.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py` y `proyectos.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.
