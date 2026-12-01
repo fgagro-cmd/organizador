@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.5.0';
+  const VERSION_APP = '0.5.1';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -97,7 +97,7 @@
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
-    borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
+    horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, objetivo: Object.assign({}, OBJETIVO_DEF),
     con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null, rev: 0, otraVez: false },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
@@ -228,11 +228,13 @@
   const ancho = () => window.matchMedia('(min-width: 1024px)').matches;
   function pintarTareas() {
     const hoy = hoyIso();
-    const todas = visibles();
+    const corte = cortarHorizonte(visibles(), hoy, E.verLejos ? 0 : E.horizonte);
+    const todas = corte.ver;
     const cont = contadores(todas, hoy, E.cats);
     const filtros = [{ id: 'todas', txt: 'Todas' }, { id: 'hoy', txt: 'Hoy' }].concat(catsVisibles().map((c) => ({ id: c.id, txt: c.icono + ' ' + c.nombre, cls: 'c-' + c.color })));
     let h = '<nav class="chips" aria-label="Filtrar por categoría">' + filtros.map((f) =>
       '<button class="chip ' + (f.cls || '') + '" type="button" aria-pressed="' + (E.filtro === f.id) + '" data-filtro="' + esc(f.id) + '">' + esc(f.txt) + (cont[f.id] ? ' <small>' + cont[f.id] + '</small>' : '') + '</button>').join('') + '</nav>';
+    h += '<div class="horiz" role="group" aria-label="Ver tareas de los próximos"><span>Ver</span>' + HORIZONTES.map((x) => '<button type="button" data-horiz="' + x[0] + '" aria-pressed="' + (E.horizonte === x[0]) + '">' + x[1] + '</button>').join('') + '</div>';
     const g = agrupar(todas, hoy, E.filtro);
     let hay = false;
     GRUPOS.forEach((gr) => {
@@ -247,6 +249,10 @@
         ' <span>' + lista.length + '</span></h2>';
       if (!plegada) h += '<ul class="list">' + lista.map((t) => filaTarea(t, hoy)).join('') + '</ul>';
     });
+    const lejos = corte.lejos.filter((t) => pasaFiltro(t, E.filtro, hoy));
+    if (lejos.length) h += '<button type="button" class="lejos" data-verlejos="1">+ ' + lejos.length + (lejos.length === 1 ? ' tarea' : ' tareas') + ' a partir del ' + esc(deIso(corte.desde).getDate() + ' ' + MESES_L[deIso(corte.desde).getMonth()].slice(0, 3)) + ' · Ver</button>';
+    else if (E.verLejos && E.horizonte) h += '<button type="button" class="lejos" data-verlejos="0">Ocultar las de más de ' + esc((HORIZONTES.find((x) => x[0] === E.horizonte) || [0, ''])[1]) + '</button>';
+    if (!hay && lejos.length) hay = true;
     if (!hay) {
       const c = E.cats.find((x) => x.id === E.filtro);
       h += '<div class="empty">' + (todas.length ? 'Nada pendiente' + (c ? ' en ' + esc(c.nombre) : E.filtro === 'hoy' ? ' para hoy' : ' aquí') + '.' : 'Aún no hay tareas.') + '<br>Toca <b>+ Tarea</b> para apuntar algo.</div>';
@@ -1216,6 +1222,10 @@
   });
   let largoHecho = false, largoTs = 0;
   $('#view').addEventListener('click', (e) => {
+    const hz = e.target.closest('[data-horiz]');
+    if (hz) { E.horizonte = Number(hz.dataset.horiz); E.verLejos = false; pintar(); Crudo.fijarAjuste('horizonte', E.horizonte).catch(() => {}); return; }
+    const vl = e.target.closest('[data-verlejos]');
+    if (vl) { E.verLejos = vl.dataset.verlejos === '1'; pintar(); return; }
     const nd = e.target.closest('[data-nueva-dia]');
     if (nd) { abrirTarea(null, nd.dataset.nuevaDia); return; }
     const hf = e.target.closest('[data-hfiltro]');
@@ -1305,6 +1315,7 @@
       E.marcas = await Datos.marcas();
       const ob = await Datos.ajuste('objetivo'); if (ob) E.objetivo = Object.assign({}, OBJETIVO_DEF, ob);
       const vr = await Datos.ajuste('vistaResumen'); if (vr) E.res.vista = vr;
+      const hz = await Datos.ajuste('horizonte'); if (typeof hz === 'number') E.horizonte = hz;
       const f = await Datos.ajuste('filtro');
       if (f && (f === 'todas' || f === 'hoy' || E.cats.some((c) => c.id === f && !c.oculta))) E.filtro = f;
       await recargar();

@@ -2,11 +2,12 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.5.0.
+Versión 0.5.1.
 
 ## Qué hace ya
 - **Tareas**:
   - Lista agrupada en Atrasadas, Hoy, Mañana, Esta semana, Más adelante, Sin fecha y Hechas hoy.
+  - «Ver» 7 días · 15 días (de partida) · 1 mes · 2 meses · Todo: lo que queda más lejos no sale en la lista, aunque sigue en el Calendario y en el buscador. Al final de la lista, «+ N tareas a partir del …» las enseña. Cada aparato recuerda su elección.
   - Filtros por categoría con contadores.
   - Completar con «Deshacer», destacar con ★, editar y borrar (dos toques).
 - **Detalle**:

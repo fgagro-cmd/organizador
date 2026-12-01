@@ -83,3 +83,20 @@ test('texto de fecha', () => {
   assert.strictEqual(L.textoFecha('2026-11-20', hoy), '20 nov');
   assert.strictEqual(L.textoFecha('2027-01-03', hoy), '3 ene 2027');
 });
+
+test('horizonte: lo lejano no sale en la lista; sin fecha y hechas sí', () => {
+  const hoy = '2026-12-01';
+  const ts = [
+    { id: 'a', estado: 'pendiente', fecha: '2026-12-16' },  // justo el límite de 15 días
+    { id: 'b', estado: 'pendiente', fecha: '2026-12-17' },
+    { id: 'c', estado: 'pendiente', fecha: '2027-01-01' },
+    { id: 'd', estado: 'pendiente', fecha: null },
+    { id: 'e', estado: 'hecha', fecha: '2027-01-01', hecha: hoy },
+    { id: 'f', estado: 'pendiente', fecha: '2026-11-20' },  // atrasada
+  ];
+  const r = L.cortarHorizonte(ts, hoy, 15);
+  assert.deepStrictEqual(r.ver.map((t) => t.id), ['a', 'd', 'e', 'f']);
+  assert.deepStrictEqual(r.lejos.map((t) => t.id), ['b', 'c']);
+  assert.strictEqual(r.desde, '2026-12-17');
+  assert.strictEqual(L.cortarHorizonte(ts, hoy, 0).ver.length, 6);
+});
