@@ -297,7 +297,7 @@ const TEXTO_SUB = (t) => (t.subtareas || []).map((s) => (s.hecha ? '✓ ' : '· 
 function tablasCopia(tareas, cats) {
   const nom = (id) => { const c = (cats || []).find((x) => x.id === id); return c ? c.nombre : id; };
   const propias = tareas.filter((t) => !t.org);
-  const pend = propias.filter((t) => t.estado !== 'hecha').sort(ordenTareas);
+  const pend = propias.filter((t) => t.estado !== 'hecha' && !t.enProyecto).sort(ordenTareas); // lo que aún solo está en un proyecto no es tarea todavía
   const hechas = propias.filter((t) => t.estado === 'hecha').sort((a, b) => ((b.hecha || '') > (a.hecha || '') ? 1 : -1));
   return [
     { nombre: 'Tareas', cabecera: ['Semana (domingo)', 'Fecha', 'Hora', 'Categoría', 'Prioridad', 'Tarea', 'Repetir', 'Aviso', 'Subtareas', 'Notas', 'Apuntada', 'ID tarea'],

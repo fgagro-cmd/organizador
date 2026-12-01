@@ -22,19 +22,21 @@ function aplanar(est) {
   (e.categorias || []).forEach((c) => { if (c && c.id) m['c|' + c.id] = { tipo: 'c', sello: selloDe('c', c), valor: c }; });
   (e.habitos || []).forEach((h) => { if (h && h.id) m['h|' + h.id] = { tipo: 'h', sello: selloDe('h', h), valor: h }; });
   (e.marcas || []).forEach((x) => { if (x && x.habito && x.fecha) m['m|' + x.habito + '|' + x.fecha] = { tipo: 'm', sello: selloDe('m', x), valor: x }; });
+  (e.proyectos || []).forEach((x) => { if (x && x.id) m['p|' + x.id] = { tipo: 'p', sello: selloDe('p', x), valor: x }; });
   if (e.objetivo) m['o|objetivo'] = { tipo: 'o', sello: selloDe('o', e.objetivo), valor: e.objetivo };
   return m;
 }
 
 /** { clave: registro } → estado con listas */
 function reconstruir(m, borrados) {
-  const est = { tareas: [], categorias: [], habitos: [], marcas: [], objetivo: null, borrados: borrados || {} };
+  const est = { tareas: [], categorias: [], habitos: [], marcas: [], proyectos: [], objetivo: null, borrados: borrados || {} };
   Object.keys(m).sort().forEach((k) => {
     const r = m[k];
     if (r.tipo === 't') est.tareas.push(r.valor);
     else if (r.tipo === 'c') est.categorias.push(r.valor);
     else if (r.tipo === 'h') est.habitos.push(r.valor);
     else if (r.tipo === 'm') est.marcas.push(r.valor);
+    else if (r.tipo === 'p') est.proyectos.push(r.valor);
     else if (r.tipo === 'o') est.objetivo = r.valor;
   });
   est.categorias.sort((a, b) => (a.orden || 0) - (b.orden || 0));
@@ -52,7 +54,7 @@ function huella(est) {
 /** Un aparato «virgen» no tiene nada suyo: solo las categorías de fábrica. */
 function virgen(est) {
   const e = est || {};
-  return !(e.tareas || []).some((t) => !t.org) && !(e.habitos || []).length && !(e.marcas || []).length &&
+  return !(e.tareas || []).some((t) => !t.org) && !(e.habitos || []).length && !(e.marcas || []).length && !(e.proyectos || []).length &&
     !Object.keys(e.borrados || {}).length && !(e.categorias || []).some((c) => c.modificada);
 }
 

@@ -67,3 +67,22 @@ test('las tareas de Organización nunca viajan en la copia', () => {
   const r = S.fusionar({ tareas: [T('a', 'A', 'x'), { id: 'org-asesor-1', org: true, titulo: 'x' }] }, null, AHORA);
   assert.strictEqual(r.estado.tareas.length, 1);
 });
+
+test('proyectos: viajan en la copia común, gana el más reciente y se respetan los borrados', () => {
+  const S = require('../sync.js');
+  const pa = { id: 'pr-1', nombre: 'Nave', estado: 'activo', orden: 0, modificada: '2026-12-01T10:00:00.000Z' };
+  const pb = Object.assign({}, pa, { nombre: 'Nave nueva', modificada: '2026-12-01T11:00:00.000Z' });
+  const local = { tareas: [{ id: 't1', titulo: 'x', modificada: '2026-12-01T09:00:00.000Z' }], categorias: [], habitos: [], marcas: [], proyectos: [pa], borrados: {} };
+  const remoto = { tareas: [], categorias: [], habitos: [], marcas: [], proyectos: [pb, { id: 'pr-2', nombre: 'Riego', modificada: '2026-12-01T08:00:00.000Z' }], borrados: {} };
+  const r = S.fusionar(local, remoto, '2026-12-01T12:00:00.000Z');
+  assert.deepStrictEqual(r.estado.proyectos.map((p) => p.nombre).sort(), ['Nave nueva', 'Riego']);
+  // Borrado en otro aparato después del último cambio: desaparece
+  const r2 = S.fusionar(r.estado, Object.assign({}, r.estado, { proyectos: [pb], borrados: { 'p|pr-2': '2026-12-01T12:30:00.000Z' } }), '2026-12-01T13:00:00.000Z');
+  assert.deepStrictEqual(r2.estado.proyectos.map((p) => p.id), ['pr-1']);
+  // Una copia de un aparato antiguo (sin «proyectos») no borra nada
+  const r3 = S.fusionar(r.estado, { tareas: r.estado.tareas, categorias: [], habitos: [], marcas: [], borrados: {} }, '2026-12-01T13:00:00.000Z');
+  assert.strictEqual(r3.estado.proyectos.length, 2);
+  assert.strictEqual(r3.subir, true);
+  // Un aparato con solo proyectos no es «virgen»
+  assert.strictEqual(S.virgen({ tareas: [], habitos: [], marcas: [], proyectos: [pa], categorias: [] }), false);
+});

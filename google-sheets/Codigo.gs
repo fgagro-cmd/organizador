@@ -12,6 +12,7 @@
  *    Categorías     -> tus categorías
  *    Hábitos        -> tus hábitos con su racha, fuerza y veces
  *    Marcas de hábitos -> lo que marcaste cada día (hecho, no, saltado, cantidad)
+ *    Proyectos      -> tus proyectos con su avance (desde 0.6.0; con un script anterior esta pestaña no sale y no pasa nada)
  *    _copia         -> copia completa para restaurar la app (oculta; no tocar)
  *    La hoja es un espejo: la app reescribe estas pestañas en cada envío. No escribas dentro.
  *
@@ -37,7 +38,7 @@ const HOJAS = {
 };
 const DIAS_HECHAS = 400; // cuántos días atrás se leen las tareas hechas de cada app (para el Resumen)
 
-const PERMITIDAS = ['Tareas', 'Tareas hechas', 'Subtareas', 'Categorías', 'Hábitos', 'Marcas de hábitos'];
+const PERMITIDAS = ['Tareas', 'Tareas hechas', 'Subtareas', 'Categorías', 'Hábitos', 'Marcas de hábitos', 'Proyectos'];
 const CAL_HABITOS = 'Hábitos';
 const CAL_NOMBRE = 'Tareas';
 const COPIA = '_copia';

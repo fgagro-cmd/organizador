@@ -34,7 +34,7 @@ with sync_playwright() as p:
     expect(pg.locator('#toast')).to_contain_text('Conectado')
     assert len(hoja.subidas)>=1, 'no se subió la copia'
     s=hoja.subidas[-1]
-    assert [t['nombre'] for t in s['tablas']]==['Tareas','Tareas hechas','Subtareas','Categorías','Hábitos','Marcas de hábitos'], [t['nombre'] for t in s['tablas']]
+    assert [t['nombre'] for t in s['tablas']]==['Tareas','Tareas hechas','Subtareas','Categorías','Hábitos','Marcas de hábitos','Proyectos'], [t['nombre'] for t in s['tablas']]
     assert len(s['cal'])==1 and s['cal'][0]['aviso']==10 and s['cal'][0]['hora']=='21:00', s['cal']
     assert json.loads(s['estado'])['app']=='organizador'
     # Tareas de Organización en la lista
