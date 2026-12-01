@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.5.1';
+  const VERSION_APP = '0.5.2';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -246,7 +246,7 @@
       const plegada = plegable && E.plegadas.hechas;
       h += '<h2 class="day' + (gr.id === 'atrasadas' ? ' late' : '') + '">' +
         (plegable ? '<button type="button" class="fold" data-plegar="hechas" aria-expanded="' + !plegada + '">' + titulo + (plegada ? ' ▸' : ' ▾') + '</button>' : esc(titulo)) +
-        ' <span>' + lista.length + '</span></h2>';
+        ' <span>' + lista.length + (gr.id === 'atrasadas' && lista.some((t) => !t.org) ? ' <button type="button" class="mover-todas" data-movertodas="1">Mover…</button>' : '') + '</span></h2>';
       if (!plegada) h += '<ul class="list">' + lista.map((t) => filaTarea(t, hoy)).join('') + '</ul>';
     });
     const lejos = corte.lejos.filter((t) => pasaFiltro(t, E.filtro, hoy));
@@ -371,6 +371,44 @@
     t.destacada = !t.destacada; t.modificada = ahoraIso();
     await Datos.guardar(t);
     pintar();
+  }
+
+  /* ---------- Mover a (posponer rápido, una o varias) ---------- */
+  const fechaCorta = (d) => textoDiaLargo(d).split(' ').slice(0, 2).join(' ');
+  async function mover(ids, fecha) {
+    const ts = ids.map((id) => E.tareas.find((x) => x.id === id)).filter((t) => t && t.estado !== 'hecha');
+    if (!ts.length) return;
+    const antes = ts.map((t) => Object.assign({}, t));
+    const ahora = ahoraIso();
+    ts.forEach((t) => { t.fecha = fecha; if (!fecha) t.hora = null; t.modificada = ahora; });
+    await Datos.guardar(...ts);
+    await recargar();
+    const donde = fecha ? textoFecha(fecha, hoyIso()) : 'sin fecha';
+    toast((ts.length === 1 ? 'Movida a ' : ts.length + ' tareas movidas a ') + donde, {
+      texto: 'Deshacer', fn: async () => { await Datos.guardar(...antes.map((a) => Object.assign(a, { modificada: ahoraIso() }))); await recargar(); },
+    });
+  }
+  function abrirMover(ids) {
+    if ($('#mvTit')) return; // la pulsación larga y el menú del sistema llegan juntos
+    const ts = ids.map((id) => E.tareas.find((x) => x.id === id)).filter((t) => t && t.estado !== 'hecha');
+    if (!ts.length) return;
+    const hoy = hoyIso();
+    const una = ts.length === 1 ? ts[0] : null;
+    const repiten = ts.some((t) => t.repetir);
+    const ops = MOVER.map((o) => { const d = moverA(o[0], hoy, una ? una.fecha : null); return { v: o[0], txt: o[1], d }; })
+      .filter((o) => !una || o.d !== una.fecha);
+    if (navigator.vibrate) navigator.vibrate(20);
+    abrirHojaBase('<section class="sheet sheet-mover" role="dialog" aria-modal="true" aria-labelledby="mvTit"><header><h2 id="mvTit">' + (una ? 'Mover tarea' : 'Mover ' + ts.length + ' tareas') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<div class="sheet-body"><p class="hint">' + (una ? esc(corto(una.titulo, 60)) + (una.fecha ? ' · ' + esc(textoFecha(una.fecha, hoy)) : '') : 'Las atrasadas que apuntaste aquí. Las de tus apps se mueven en su app.') + '</p>' +
+      '<div class="mv-ops">' + ops.map((o) => '<button type="button" class="opt mv" data-mv="' + o.v + '"><b>' + esc(o.txt) + '</b><small>' + esc(o.v === 'mas7' && una && una.fecha > hoy ? textoFecha(o.d, hoy) : fechaCorta(o.d)) + '</small></button>').join('') +
+      '<label class="opt mv mv-dia"><b>Elegir día</b><input type="date" id="mvFecha" min="' + hoy + '" value="' + esc(una && una.fecha && una.fecha >= hoy ? una.fecha : sumarDias(hoy, 2)) + '"></label>' +
+      (repiten ? '' : '<button type="button" class="opt mv" data-mv="sin"><b>Sin fecha</b><small>quitar día</small></button>') + '</div>' +
+      '<p class="hint">Se mantienen la hora, el aviso y la repetición.' + (repiten ? ' Las que se repiten no pueden quedarse sin fecha.' : '') + '</p>' +
+      '<div class="actions"><button type="button" class="btn primary" id="mvOk">Mover al día elegido</button></div></div></section>');
+    const ir = (fecha) => { cerrarHoja(); mover(ts.map((t) => t.id), fecha); };
+    $('.mv-ops').onclick = (e) => { const b = e.target.closest('[data-mv]'); if (!b) return; ir(b.dataset.mv === 'sin' ? null : moverA(b.dataset.mv, hoy, una ? una.fecha : null)); };
+    $('#mvOk').onclick = () => { const v = $('#mvFecha').value; if (!v) { toast('Elige un día'); return; } ir(v); };
+    setTimeout(() => { const b = $('.mv-ops [data-mv]'); if (b) b.focus(); }, 50);
   }
 
   /* ---------- Hojas inferiores ---------- */
@@ -1220,7 +1258,7 @@
     if (e.target.closest('[data-ir=leer]')) { leerOrganizacion(true); juntar(); }
     if (e.target.closest('#btnHoy')) { const h = hoyIso(); E.cal.dia = h; E.cal.y = deIso(h).getFullYear(); E.cal.m = deIso(h).getMonth(); pintar(); }
   });
-  let largoHecho = false, largoTs = 0;
+  let largoHecho = false, largoTs = 0, filaLarga = false;
   $('#view').addEventListener('click', (e) => {
     const hz = e.target.closest('[data-horiz]');
     if (hz) { E.horizonte = Number(hz.dataset.horiz); E.verLejos = false; pintar(); Crudo.fijarAjuste('horizonte', E.horizonte).catch(() => {}); return; }
@@ -1264,8 +1302,10 @@
       if (dia.dataset.irmes) E.cal.vista = 'mes';
       pintar(); return;
     }
+    if (e.target.closest('[data-movertodas]')) { abrirMover(agrupar(cortarHorizonte(visibles(), hoyIso(), E.verLejos ? 0 : E.horizonte).ver, hoyIso(), E.filtro).atrasadas.filter((t) => !t.org).map((t) => t.id)); return; }
     const acc = e.target.closest('[data-acc]');
     if (!acc) return;
+    if (filaLarga && Date.now() - largoTs < 1000) { filaLarga = false; return; }
     const id = acc.closest('[data-id]').dataset.id;
     if (acc.dataset.acc === 'check') completar(id);
     else if (acc.dataset.acc === 'star') destacar(id);
@@ -1278,8 +1318,22 @@
     largoHecho = false;
     largoT = setTimeout(() => { largoHecho = true; largoTs = Date.now(); const h = E.habs.find((x) => x.id === b.closest('[data-hab]').dataset.hab); if (h) { if (navigator.vibrate) navigator.vibrate(20); abrirMarca(h, hoyIso()); } }, 500);
   });
+  // Mantener pulsada una tarea propia (o clic derecho en PC): «Mover a»
+  const filaPropia = (el) => { const r = el.closest('#view li.row[data-id]'); return r && !r.classList.contains('org') && !r.classList.contains('done') ? r : null; };
+  let largoX = 0, largoY = 0;
+  $('#view').addEventListener('pointerdown', (e) => {
+    const r = filaPropia(e.target); if (!r || e.button > 0) return;
+    filaLarga = false; largoX = e.clientX; largoY = e.clientY;
+    clearTimeout(largoT);
+    largoT = setTimeout(() => { filaLarga = true; largoTs = Date.now(); abrirMover([r.dataset.id]); }, 550);
+  });
+  $('#view').addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - largoX) > 10 || Math.abs(e.clientY - largoY) > 10) clearTimeout(largoT); });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => $('#view').addEventListener(ev, () => clearTimeout(largoT)));
-  $('#view').addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hacc=marcar]')) e.preventDefault(); });
+  $('#view').addEventListener('contextmenu', (e) => {
+    if (e.target.closest('[data-hacc=marcar]')) { e.preventDefault(); return; }
+    const r = filaPropia(e.target);
+    if (r) { e.preventDefault(); clearTimeout(largoT); abrirMover([r.dataset.id]); }
+  });
   window.matchMedia('(min-width: 1024px)').addEventListener('change', () => pintar());
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };

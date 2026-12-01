@@ -100,3 +100,16 @@ test('horizonte: lo lejano no sale en la lista; sin fecha y hechas sí', () => {
   assert.strictEqual(r.desde, '2026-12-17');
   assert.strictEqual(L.cortarHorizonte(ts, hoy, 0).ver.length, 6);
 });
+
+test('mover a: destinos de posponer', () => {
+  const hoy = '2026-12-01'; // martes
+  assert.strictEqual(L.moverA('hoy', hoy, '2026-11-28'), '2026-12-01');
+  assert.strictEqual(L.moverA('manana', hoy, '2026-11-28'), '2026-12-02');
+  assert.strictEqual(L.moverA('finde', hoy, null), '2026-12-05');
+  assert.strictEqual(L.moverA('lunes', hoy, null), '2026-12-07');
+  assert.strictEqual(L.moverA('mas7', hoy, '2026-11-20'), '2026-12-08'); // atrasada: desde hoy
+  assert.strictEqual(L.moverA('mas7', hoy, '2026-12-10'), '2026-12-17'); // futura: desde su fecha
+  assert.strictEqual(L.moverA('mas7', hoy, null), '2026-12-08');
+  assert.strictEqual(L.moverA('sin', hoy, '2026-12-10'), null);
+  assert.strictEqual(L.moverA('lunes', '2026-12-06', null), '2026-12-07'); // domingo → mañana lunes
+});
