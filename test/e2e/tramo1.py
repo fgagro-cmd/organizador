@@ -54,6 +54,19 @@ with sync_playwright() as p:
     pg.screenshot(path=OUT+'/S03-editar-borrar.png')
     pg.click('#fBorrar'); pg.wait_for_timeout(250); expect(pg.locator('.row', has_text='Llamar al de los goteros')).to_have_count(0)
     pg.click('#toast button'); pg.wait_for_timeout(250); expect(pg.locator('.row', has_text='Llamar al de los goteros')).to_have_count(1)
+    # Horizonte: una tarea dentro de 2 meses no sale con «15 días»; «Ver» y «Todo» la enseñan
+    expect(pg.locator('.horiz [aria-pressed=true]')).to_have_text('15 días'); assert pg.locator('.horiz').bounding_box()['height'] < 50, 'el selector no cabe en una línea'
+    pg.click('#fab'); pg.fill('#fTit','Renovar seguro de la nave'); pg.click('#fCuando [data-v="elegir"]')
+    lejos=pg.evaluate("sumarDias(hoyIso(), 60)"); pg.fill('#fFecha', lejos); pg.dispatch_event('#fFecha','change'); pg.click('#fGuardar'); pg.wait_for_timeout(250)
+    expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(0)
+    expect(pg.locator('.lejos')).to_contain_text('+ 1 tarea a partir del')
+    pg.click('.lejos'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(1)
+    pg.click('.lejos'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(0)
+    pg.click('[data-horiz="0"]'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(1); expect(pg.locator('.lejos')).to_have_count(0)
+    pg.click('[data-horiz="7"]'); pg.reload(); pg.wait_for_timeout(400)
+    expect(pg.locator('.horiz [aria-pressed=true]')).to_have_text('7 días')   # se recuerda en el aparato
+    pg.screenshot(path=OUT+'/S01-horizonte.png', full_page=True)
+    pg.click('[data-horiz="15"]')
     # Esc cierra hoja
     pg.click('#fab'); pg.keyboard.press('Escape'); expect(pg.locator('.sheet')).to_have_count(0)
     # Persistencia

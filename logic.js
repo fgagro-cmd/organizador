@@ -313,6 +313,17 @@ function calendarioCopia(tareas, cats) {
   }));
 }
 
+/* ---------- Horizonte de la lista: no ver tareas muy lejanas ---------- */
+const HORIZONTES = [[7, '7 días'], [15, '15 días'], [30, '1 mes'], [60, '2 meses'], [0, 'Todo']];
+/** Separa lo que se ve en la lista (pendientes hasta hoy + dias, sin fecha y hechas) de lo que queda más adelante. dias = 0: todo. */
+function cortarHorizonte(tareas, hoy, dias) {
+  if (!dias) return { ver: tareas, lejos: [], desde: null };
+  const limite = sumarDias(hoy, dias);
+  const ver = [], lejos = [];
+  tareas.forEach((t) => { if (t.estado !== 'hecha' && t.fecha && t.fecha > limite) lejos.push(t); else ver.push(t); });
+  return { ver, lejos, desde: sumarDias(limite, 1) };
+}
+
 if (typeof module !== 'undefined') {
-  module.exports = { ORIGENES, deOrganizacion, deHechaOrg, leerLectura, textoLimiteOrg, enPlazo, tablasCopia, calendarioCopia, avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
+  module.exports = { HORIZONTES, cortarHorizonte, ORIGENES, deOrganizacion, deHechaOrg, leerLectura, textoLimiteOrg, enPlazo, tablasCopia, calendarioCopia, avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
 }
