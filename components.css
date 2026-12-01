@@ -373,3 +373,13 @@ input[type=search]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px va
 .horiz button { flex: 0 0 auto; white-space: nowrap; border: 0; background: none; color: var(--text-muted); min-height: 36px; padding: 0 7px; border-radius: var(--radius-pill); font-size: 13.5px; }
 .horiz button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .lejos { display: block; width: 100%; margin: 14px 0 0; min-height: 44px; border: 1.5px dashed var(--border-input); border-radius: var(--radius-lg); background: transparent; color: var(--text-muted); font-weight: 600; font-size: 14px; }
+
+/* Mover a (0.5.2) */
+#view li.row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.mover-todas { margin-left: 8px; border: 1.5px solid currentColor; background: transparent; color: var(--danger); border-radius: var(--radius-pill); font: inherit; font-weight: 600; font-size: 12.5px; padding: 3px 10px; min-height: 28px; cursor: pointer; }
+.mv-ops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 4px 0 8px; }
+.opt.mv { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-height: 56px; cursor: pointer; }
+.opt.mv b { font-weight: 600; }
+.opt.mv small { color: var(--text-muted); font-size: 12.5px; }
+.opt.mv:focus-visible, .mover-todas:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mv-dia input { border: 0; background: transparent; font: inherit; font-size: 13px; color: var(--text); padding: 0; min-height: 24px; width: 100%; }

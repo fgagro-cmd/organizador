@@ -38,6 +38,14 @@ function atajo(nombre, hoy) {
   }
 }
 
+/** Destinos de «Mover a». +7 cuenta desde la fecha de la tarea, o desde hoy si ya pasó. */
+const MOVER = [['hoy', 'Hoy'], ['manana', 'Mañana'], ['finde', 'Fin de semana'], ['lunes', 'Lunes que viene'], ['mas7', '+1 semana']];
+function moverA(nombre, hoy, fecha) {
+  if (nombre === 'lunes') return atajo('semana', hoy);
+  if (nombre === 'mas7') return sumarDias(fecha && fecha > hoy ? fecha : hoy, 7);
+  return atajo(nombre, hoy);
+}
+
 const GRUPOS = [
   { id: 'atrasadas', titulo: 'Atrasadas' },
   { id: 'hoy', titulo: 'Hoy' },
@@ -325,5 +333,5 @@ function cortarHorizonte(tareas, hoy, dias) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { HORIZONTES, cortarHorizonte, ORIGENES, deOrganizacion, deHechaOrg, leerLectura, textoLimiteOrg, enPlazo, tablasCopia, calendarioCopia, avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
+  module.exports = { MOVER, moverA, HORIZONTES, cortarHorizonte, ORIGENES, deOrganizacion, deHechaOrg, leerLectura, textoLimiteOrg, enPlazo, tablasCopia, calendarioCopia, avisosPara, textoAviso, normalizarRepetir, siguienteFecha, textoRepetir, rejillaMes, tareasDelDia, lunesDe, diasDelMes, CATEGORIAS, PRIORIDADES, GRUPOS, MAX_TITULO, iso, deIso, hoyIso, sumarDias, diaSemana, domingoDe, atajo, grupoDe, ordenTareas, agrupar, pasaFiltro, contadores, validar, nuevoId, textoFecha, textoDiaLargo };
 }
