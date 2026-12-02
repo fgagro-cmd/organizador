@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.6.0';
+  const VERSION_APP = '0.6.1';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -240,7 +240,9 @@
   }
 
   /* ---------- S01 Lista ---------- */
-  const ancho = () => window.matchMedia('(min-width: 1024px)').matches;
+  // Dos columnas: PC/tablet ancha y también el móvil en horizontal
+  const MQ_ANCHO = window.matchMedia('(min-width: 1024px), (orientation: landscape) and (min-width: 600px) and (max-height: 540px)');
+  const ancho = () => MQ_ANCHO.matches;
   function pintarTareas() {
     const hoy = hoyIso();
     const corte = cortarHorizonte(visibles(), hoy, E.verLejos ? 0 : E.horizonte);
@@ -1693,7 +1695,7 @@
     const r = filaPropia(e.target);
     if (r) { e.preventDefault(); clearTimeout(largoT); abrirMover([r.dataset.id]); }
   });
-  window.matchMedia('(min-width: 1024px)').addEventListener('change', () => pintar());
+  MQ_ANCHO.addEventListener('change', () => pintar()); // al girar el móvil se repinta con la otra vista
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };
   document.addEventListener('visibilitychange', () => {
