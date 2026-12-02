@@ -60,6 +60,7 @@ Versión 0.5.1.
   - Pestañas en una columna a la izquierda.
   - Fichas y formularios en un panel a la derecha (Esc lo cierra).
   - Desde 1024 px: Tareas con el calendario del mes al lado, y Hábitos y Resumen a dos columnas.
+  - El móvil en horizontal (0.6.1) también usa esta vista, más compacta: pestañas a la izquierda y dos columnas. Al girarlo cambia solo.
 - **Teclado**: **N** nueva tarea · **H** nuevo hábito · **/** buscar · **1-5** pestañas · **Esc** cerrar.
 - **Buscar** (🔍 o **/**): en tus tareas, también las hechas, y en las de tus apps.
 
@@ -112,6 +113,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py` y `proyectos.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py` y `horizontal.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.
