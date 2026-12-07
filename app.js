@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.6.1';
+  const VERSION_APP = '0.6.2';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -481,6 +481,7 @@
       '<fieldset class="fld"><legend>Categoría</legend><div class="chips wrap" id="fCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
       (E.proys.length || f.proyecto ? '<label class="fld"><span>Proyecto</span><select id="fProy"><option value="">Ninguno</option>' + ordenarProyectos(E.proys.filter((p) => p.estado !== 'terminado' || p.id === f.proyecto)).map((p) => '<option value="' + esc(p.id) + '"' + (p.id === f.proyecto ? ' selected' : '') + '>' + esc(p.nombre) + (p.estado === 'pausa' ? ' (en pausa)' : p.estado === 'terminado' ? ' (terminado)' : '') + '</option>').join('') + '</select></label>' : '') +
       (t && t.enProyecto && t.estado !== 'hecha' ? '<p class="hint">Está en su proyecto, sin día. Si le pones día pasa a Tareas.</p>' : '') +
+      (t && t.estado === 'hecha' ? '<label class="fld"><span>Hecha el</span><input type="date" id="fHecha" max="' + hoy + '" value="' + esc(t.hecha || hoy) + '"></label><p class="hint">Si la hiciste otro día y la marcaste tarde, cambia aquí el día: cuenta para ese día en el Resumen.</p>' : '') +
       '<fieldset class="fld"><legend>Cuándo</legend><div class="grid3" id="fCuando">' + atajos.map((a) => '<button type="button" class="opt" data-v="' + a[0] + '" aria-pressed="' + (atajoActivo() === a[0]) + '">' + a[1] + '</button>').join('') + '</div>' +
       '<div class="grid2 fechahora" id="fFH"' + (f.fecha ? '' : ' hidden') + '><label class="fld"><span>Día</span><input type="date" id="fFecha" value="' + esc(f.fecha || '') + '"></label><label class="fld"><span>Hora (opcional)</span><input type="time" id="fHora" value="' + esc(f.hora || '') + '"></label></div></fieldset>' +
       '<fieldset class="fld"><legend>Prioridad</legend><div class="chips wrap" id="fPrio">' + [['Alta', '🔴'], ['Media', '🟠'], ['Baja', '🟢']].map((p) => '<button type="button" class="chip" data-v="' + p[0] + '" aria-pressed="' + (f.prioridad === p[0]) + '">' + p[1] + ' ' + p[0] + '</button>').join('') + '</div></fieldset>' +
@@ -609,6 +610,7 @@
       const nueva = t ? Object.assign({}, t, v.tarea, { modificada: ahora })
         : Object.assign({ id: nuevoId('ta'), destacada: false, estado: 'pendiente', hecha: null, orden: 0, creada: ahora, modificada: ahora }, v.tarea);
       ligarProyecto(nueva, t, $('#fProy') ? $('#fProy').value || null : (t ? t.proyecto || null : null));
+      if (t && t.estado === 'hecha' && $('#fHecha')) { const h = $('#fHecha').value; if (esIsoFecha(h) && h <= hoyIso()) nueva.hecha = h; } // día en que se hizo (0.6.2)
       try {
         await Datos.guardar(nueva);
         cerrarHoja();
