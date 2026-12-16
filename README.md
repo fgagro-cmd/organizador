@@ -2,9 +2,13 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.5.1.
+Versión 0.7.0.
 
 ## Qué hace ya
+- **Notas** (0.7.0, quinta pestaña): apuntes para tener en cuenta que no son tareas. No cuentan en el objetivo ni en el Resumen.
+  - Texto, categoría opcional y 📌 para fijarla arriba. Las demás, la más nueva primero. Filtro por categoría.
+  - «Pasar a tarea…» abre una tarea nueva con el apunte (la primera línea es la tarea y el resto, sus notas). Al guardarla, la nota se quita. Con «Deshacer».
+  - Salen en el buscador y viajan entre aparatos con la copia común.
 - **Proyectos** (0.6.0, cuarta pestaña):
   - Un proyecto es una tarea grande sin fecha fija: nombre, objetivo, notas, fecha objetivo opcional, estado (activo, en pausa, terminado) y barra de avance.
   - Dentro, sus tareas con subtareas y prioridad. Se ordenan arrastrando ⋮⋮ (o con las flechas en el PC): la de arriba es la siguiente que toca.
@@ -61,7 +65,7 @@ Versión 0.5.1.
   - Fichas y formularios en un panel a la derecha (Esc lo cierra).
   - Desde 1024 px: Tareas con el calendario del mes al lado, y Hábitos y Resumen a dos columnas.
   - El móvil en horizontal (0.6.1) también usa esta vista, más compacta: pestañas a la izquierda y dos columnas. Al girarlo cambia solo.
-- **Teclado**: **N** nueva tarea · **H** nuevo hábito · **/** buscar · **1-5** pestañas · **Esc** cerrar.
+- **Teclado**: **N** nueva tarea (en Notas, nueva nota) · **H** nuevo hábito · **/** buscar · **1-6** pestañas · **Esc** cerrar.
 - **Buscar** (🔍 o **/**): en tus tareas, también las hechas, y en las de tus apps.
 
 ## Datos
@@ -99,6 +103,10 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 - No hace falta tocar el script: los proyectos viajan entre aparatos con la copia común.
 - Opcional, para ver la pestaña «Proyectos» en la hoja: en `Codigo.gs` añade `, 'Proyectos'` al final de la lista `PERMITIDAS` y publica una nueva versión.
 
+### Paso a la 0.7.0 (notas)
+- No hace falta tocar el script: las notas viajan con la copia común. No tienen pestaña propia en la hoja.
+- Actualiza todos los aparatos: uno con una versión anterior no enseña las notas, aunque tampoco las borra.
+
 Cuando cambie `Codigo.gs`:
 1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
@@ -113,6 +121,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py` y `horizontal.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py` y `horizontal.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.

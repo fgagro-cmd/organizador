@@ -2,14 +2,14 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.6.3';
+  const VERSION_APP = '0.7.0';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
   function db() {
     if (dbp) return dbp;
     dbp = new Promise((ok, mal) => {
-      const r = indexedDB.open('organizador', 4);
+      const r = indexedDB.open('organizador', 5);
       r.onupgradeneeded = () => {
         const d = r.result;
         if (!d.objectStoreNames.contains('tareas')) {
@@ -20,13 +20,16 @@
         if (!d.objectStoreNames.contains('categorias')) d.createObjectStore('categorias', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('habitos')) d.createObjectStore('habitos', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('proyectos')) d.createObjectStore('proyectos', { keyPath: 'id' }); // 0.6.0
+        if (!d.objectStoreNames.contains('notas')) d.createObjectStore('notas', { keyPath: 'id' }); // 0.7.0
         if (!d.objectStoreNames.contains('marcas')) {
           const m = d.createObjectStore('marcas', { keyPath: ['habito', 'fecha'] });
           m.createIndex('habito', 'habito'); m.createIndex('fecha', 'fecha');
         }
       };
-      r.onsuccess = () => ok(r.result);
+      // Si otra ventana abre una versión más nueva, esta suelta la base de datos y se recarga
+      r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); location.reload(); }; ok(r.result); };
       r.onerror = () => mal(r.error);
+      r.onblocked = () => { $('#view').innerHTML = '<div class="notice">El Organizador está abierto en otra ventana con la versión anterior. Ciérrala y esta seguirá sola.</div>'; };
     });
     return dbp;
   }
@@ -71,6 +74,9 @@
     proyectos: () => tx('proyectos', 'readonly', (t) => pedir(t.objectStore('proyectos').getAll())),
     guardarProyectos: (...ps) => tx('proyectos', 'readwrite', (t) => Promise.all(ps.map((x) => pedir(t.objectStore('proyectos').put(x))))),
     borrarProyecto: (id) => tx('proyectos', 'readwrite', (t) => pedir(t.objectStore('proyectos').delete(id))),
+    notas: () => tx('notas', 'readonly', (t) => pedir(t.objectStore('notas').getAll())),
+    guardarNota: (n) => tx('notas', 'readwrite', (t) => pedir(t.objectStore('notas').put(n))),
+    borrarNota: (id) => tx('notas', 'readwrite', (t) => pedir(t.objectStore('notas').delete(id))),
     ajuste: (clave) => tx('ajustes', 'readonly', (t) => pedir(t.objectStore('ajustes').get(clave))).then((r) => (r ? r.valor : undefined)),
     fijarAjuste: (clave, valor) => tx('ajustes', 'readwrite', (t) => pedir(t.objectStore('ajustes').put({ clave, valor }))),
   };
@@ -96,6 +102,8 @@
   Datos.guardarMarca = (m) => { sellar(m, 'modificada'); quitarBorrado('m|' + m.habito + '|' + m.fecha); return Crudo.guardarMarca(m).then((r) => { marcarCambio(); return r; }); };
   Datos.guardarProyectos = (...ps) => { ps.forEach((x) => { sellar(x, 'modificada'); quitarBorrado('p|' + x.id); }); return Crudo.guardarProyectos(...ps).then((r) => { marcarCambio(); return r; }); };
   Datos.borrarProyecto = (id) => { anotarBorrado('p|' + id); return Crudo.borrarProyecto(id).then((r) => { marcarCambio(); return r; }); };
+  Datos.guardarNota = (n) => { sellar(n, 'modificada'); quitarBorrado('n|' + n.id); return Crudo.guardarNota(n).then((r) => { marcarCambio(); return r; }); };
+  Datos.borrarNota = (id) => { anotarBorrado('n|' + id); return Crudo.borrarNota(id).then((r) => { marcarCambio(); return r; }); };
   Datos.borrarMarca = (h, f) => { anotarBorrado('m|' + h + '|' + f); return Crudo.borrarMarca(h, f).then((r) => { marcarCambio(); return r; }); };
 
   /* ---------- Estado y utilidades ---------- */
@@ -103,7 +111,7 @@
   const E = {
     tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
-    horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, proys: [], pr: { filtro: 'activo', q: '', abierto: null, sel: [], elegir: false, verHechas: false }, objetivo: Object.assign({}, OBJETIVO_DEF),
+    horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, proys: [], pr: { filtro: 'activo', q: '', abierto: null, sel: [], elegir: false, verHechas: false }, notas: [], notaCat: '', objetivo: Object.assign({}, OBJETIVO_DEF),
     con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null, rev: 0, otraVez: false },
     cal: { vista: 'mes', dia: hoy0, y: deIso(hoy0).getFullYear(), m: deIso(hoy0).getMonth() },
   };
@@ -164,6 +172,11 @@
       const enMes = visibles().filter((t) => t.estado !== 'hecha').filter((t) => t.fecha && t.fecha.slice(0, 7) === E.cal.y + '-' + String(E.cal.m + 1).padStart(2, '0')).length;
       h = '<div class="top-row"><h1>Calendario</h1><button class="icon-btn" type="button" id="btnHoy" aria-label="Ir a hoy">Hoy</button></div>' +
         '<div class="total"><span>Pendientes en ' + MESES_L[E.cal.m] + '</span><strong>' + enMes + '</strong></div>';
+    } else if (E.tab === 'notas') {
+      const fij = E.notas.filter((n) => n.fijada).length;
+      h = '<div class="top-row"><h1>Notas</h1><button class="icon-btn" type="button" id="btnBuscar" aria-label="Buscar (tecla /)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button></div>' +
+        '<div class="total"><span>Para tener en cuenta</span><strong>' + E.notas.length + '</strong></div>' +
+        '<div class="total sub-total"><span>' + (fij ? fij + (fij === 1 ? ' fijada' : ' fijadas') + ' arriba' : 'Apuntes que no son tareas') + '</span></div>';
     } else if (E.tab === 'proyectos') {
       const act = E.proys.filter((p) => p.estado === 'activo');
       const porHacer = E.tareas.filter((t) => t.proyecto && t.enProyecto && t.estado !== 'hecha' && act.some((p) => p.id === t.proyecto)).length;
@@ -338,9 +351,9 @@
 
   function pintarFab() {
     const fab = $('#fab');
-    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos' || (E.tab === 'proyectos' && !E.pr.elegir && !(E.pr.abierto && !ancho()))) || !!$('#sheetRoot').innerHTML;
+    fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos' || E.tab === 'notas' || (E.tab === 'proyectos' && !E.pr.elegir && !(E.pr.abierto && !ancho()))) || !!$('#sheetRoot').innerHTML;
     const d = E.cal.dia;
-    fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'proyectos' ? 'Proyecto' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
+    fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'proyectos' ? 'Proyecto' : E.tab === 'notas' ? 'Nota' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
   }
 
   function pintar() {
@@ -350,11 +363,12 @@
     else if (E.tab === 'calendario') pintarCalendario();
     else if (E.tab === 'habitos') pintarHabitos();
     else if (E.tab === 'proyectos') pintarProyectos();
+    else if (E.tab === 'notas') pintarNotas();
     else pintarResumen();
     pintarFab();
   }
 
-  async function recargar() { E.tareas = await Datos.todas(); E.proys = await Datos.proyectos(); pintar(); }
+  async function recargar() { E.tareas = await Datos.todas(); E.proys = await Datos.proyectos(); E.notas = await Datos.notas(); pintar(); }
 
   /* ---------- Acciones sobre tareas ---------- */
   function siguienteDe(t) {
@@ -460,7 +474,8 @@
   const elegir = (cont, v) => cont.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === String(v))));
 
   /* ---------- S02 / S03 / S04 / S05: tarea ---------- */
-  function abrirTarea(id, fechaInicial) {
+  /** deNota: { nota, datos }: tarea nueva rellena con un apunte; al guardarla, el apunte se quita de Notas. */
+  function abrirTarea(id, fechaInicial, deNota) {
     const hoy = hoyIso();
     const t = id ? E.tareas.find((x) => x.id === id) : null;
     const filtroCat = E.cats.some((c) => c.id === E.filtro) ? E.filtro : 'personal';
@@ -469,6 +484,7 @@
       fecha: fechaInicial !== undefined ? fechaInicial : (E.tab === 'tareas' && E.filtro === 'hoy' ? hoy : null),
       hora: null, prioridad: 'Media', aviso: null, repetir: null, notas: '', subtareas: [],
     };
+    if (deNota) Object.assign(f, { titulo: deNota.datos.titulo, notas: deNota.datos.notas, categoria: deNota.datos.categoria || 'personal' });
     f.subtareas = f.subtareas || [];
     const atajos = [['hoy', 'Hoy'], ['manana', 'Mañana'], ['finde', 'Fin de semana'], ['semana', 'La que viene'], ['elegir', 'Elegir día'], ['sin', 'Sin fecha']];
     const atajoActivo = () => (!f.fecha ? 'sin' : (['hoy', 'manana', 'finde', 'semana'].find((k) => atajo(k, hoy) === f.fecha) || 'elegir'));
@@ -615,7 +631,11 @@
         await Datos.guardar(nueva);
         cerrarHoja();
         await recargar();
-        if (!t) toast('Apuntada' + (nueva.fecha ? ' para ' + textoFecha(nueva.fecha, hoyIso()) : ''));
+        if (deNota) {
+          await Datos.borrarNota(deNota.nota.id);
+          await recargar();
+          toast('Pasada a Tareas' + (nueva.fecha ? ' para ' + textoFecha(nueva.fecha, hoyIso()) : ''), { texto: 'Deshacer', fn: async () => { await Datos.borrar(nueva.id); await Datos.guardarNota(deNota.nota); await recargar(); } });
+        } else if (!t) toast('Apuntada' + (nueva.fecha ? ' para ' + textoFecha(nueva.fecha, hoyIso()) : ''));
       } catch (err) {
         guardando = false; $('#fGuardar').disabled = false; $('#fGuardar').textContent = 'Guardar';
         toast('No se pudo guardar: ' + (err && err.message ? err.message : err));
@@ -1155,6 +1175,93 @@
     if (!p) $('#prNom').focus(); else $('.sheet .x').focus();
   }
 
+  /* ---------- S22 Notas (0.7.0) ---------- */
+  const catNota = (n) => E.cats.find((c) => c.id === n.categoria) || null; // si se borró la categoría, la nota queda sin ella
+  function diaNota(n) {
+    const d = new Date(n.creada); if (isNaN(d)) return '';
+    const k = hoyIso(d), hoy = hoyIso();
+    return k === hoy ? 'hoy' : k === sumarDias(hoy, -1) ? 'ayer' : d.getDate() + ' ' + MESES_L[d.getMonth()].slice(0, 3) + (k.slice(0, 4) === hoy.slice(0, 4) ? '' : ' ' + k.slice(0, 4));
+  }
+  function filaNota(n) {
+    const c = catNota(n);
+    return '<li class="nota' + (c ? ' c-' + c.color : '') + (n.fijada ? ' fijada' : '') + '" data-nota="' + esc(n.id) + '">' +
+      '<button type="button" class="ntxt" data-nacc="abrir"><span class="ntexto">' + esc(n.texto) + '</span></button>' +
+      '<button type="button" class="npin" data-nacc="fijar" aria-pressed="' + !!n.fijada + '" aria-label="' + (n.fijada ? 'Quitar de arriba' : 'Fijar arriba') + '">📌</button>' +
+      '<div class="sub">' + (c ? '<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>' : '') + '<span>' + esc(diaNota(n)) + '</span></div></li>';
+  }
+  function pintarNotas() {
+    const usadas = catsOrden().filter((c) => E.notas.some((n) => n.categoria === c.id));
+    if (E.notaCat && !usadas.some((c) => c.id === E.notaCat)) E.notaCat = '';
+    const ver = ordenarNotas(E.notas.filter((n) => !E.notaCat || n.categoria === E.notaCat));
+    let h = '';
+    if (usadas.length) h += '<nav class="chips" aria-label="Filtrar notas por categoría">' + [{ id: '', txt: 'Todas', n: E.notas.length }].concat(usadas.map((c) => ({ id: c.id, txt: c.icono + ' ' + c.nombre, cls: 'c-' + c.color, n: E.notas.filter((x) => x.categoria === c.id).length }))).map((f) =>
+      '<button class="chip ' + (f.cls || '') + '" type="button" aria-pressed="' + (E.notaCat === f.id) + '" data-nfiltro="' + esc(f.id) + '">' + esc(f.txt) + ' <small>' + f.n + '</small></button>').join('') + '</nav>';
+    h += ver.length ? '<ul class="list notas">' + ver.map(filaNota).join('') + '</ul>'
+      : '<div class="empty">Aún no hay notas.<br>Apunta aquí lo que tienes que tener en cuenta para organizarte y no es una tarea.<br>Toca <b>+ Nota</b> para la primera.</div>';
+    $('#view').innerHTML = h;
+  }
+  async function fijarNota(id) {
+    const n = E.notas.find((x) => x.id === id); if (!n) return;
+    n.fijada = !n.fijada;
+    await Datos.guardarNota(n);
+    pintar();
+    toast(n.fijada ? 'Fijada arriba' : 'Ya no está fijada');
+  }
+  function abrirNota(id) {
+    const n = id ? E.notas.find((x) => x.id === id) : null;
+    if (id && !n) return;
+    const f = n ? Object.assign({}, n) : { texto: '', categoria: E.tab === 'notas' && E.notaCat ? E.notaCat : null, fijada: false };
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="noTit"><header><h2 id="noTit">' + (n ? 'Nota' : 'Nueva nota') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+      '<form class="sheet-body" id="noForm" novalidate>' +
+      '<label class="fld" id="fldNo"><span>Apunte</span><textarea id="noTxt" rows="5" maxlength="' + MAX_NOTA + '" placeholder="Lo que tienes que tener en cuenta…">' + esc(f.texto) + '</textarea><div class="msg" id="noMsg" hidden></div></label>' +
+      '<fieldset class="fld"><legend>Categoría (opcional)</legend><div class="chips wrap" id="noCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
+      '<div class="fld"><button type="button" class="chip" id="noFij" aria-pressed="' + f.fijada + '">📌 Fijar arriba</button></div>' +
+      (n ? '<div class="actions"><button type="button" class="btn" id="noTarea">Pasar a tarea…</button></div>' : '') +
+      '<div class="actions' + (n ? ' two' : '') + '">' + (n ? '<button type="button" class="btn danger" id="noBorrar">Borrar</button>' : '') + '<button type="submit" class="btn primary" id="noGuardar">Guardar</button></div></form></section>');
+    $('#noCat').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.categoria = f.categoria === b.dataset.v ? null : b.dataset.v; elegir($('#noCat'), f.categoria); } }; // otro toque la quita
+    $('#noFij').onclick = () => { f.fijada = !f.fijada; $('#noFij').setAttribute('aria-pressed', String(f.fijada)); };
+    $('#noTxt').oninput = () => { $('#fldNo').classList.remove('err'); $('#noMsg').hidden = true; };
+    let guardando = false;
+    /** Guarda lo escrito. Devuelve la nota, o null si no vale o no se pudo. */
+    const guardar = async () => {
+      if (guardando) return null;
+      f.texto = $('#noTxt').value;
+      const v = validarNota(f, E.cats);
+      if (!v.ok) { $('#fldNo').classList.add('err'); const m = $('#noMsg'); m.textContent = v.error; m.hidden = false; $('#noTxt').focus(); return null; }
+      if (n && n.texto === v.nota.texto && (n.categoria || null) === v.nota.categoria && !!n.fijada === v.nota.fijada) return n;
+      guardando = true;
+      const nueva = Object.assign(n ? {} : { id: nuevoId('no'), creada: ahoraIso() }, n || {}, v.nota);
+      try { await Datos.guardarNota(nueva); return nueva; }
+      catch (err) { toast('No se pudo guardar: ' + (err && err.message ? err.message : err)); return null; }
+      finally { guardando = false; }
+    };
+    $('#noForm').onsubmit = async (e) => {
+      e.preventDefault();
+      const g = await guardar(); if (!g) return;
+      if (!n && E.notaCat && g.categoria !== E.notaCat) E.notaCat = ''; // que se vea la recién apuntada
+      cerrarHoja();
+      await recargar();
+      if (!n) toast('Nota guardada');
+    };
+    if (n) {
+      $('#noTarea').onclick = async () => {
+        const g = await guardar(); if (!g) return; // lo cambiado se queda en la nota aunque luego cierres sin guardar la tarea
+        cerrarHoja();
+        await recargar();
+        abrirTarea(null, null, { nota: g, datos: tareaDeNota(g) });
+      };
+      const bb = $('#noBorrar');
+      bb.onclick = async () => {
+        if (!bb.classList.contains('armed')) { bb.classList.add('armed'); bb.textContent = 'Toca otra vez para borrar'; setTimeout(() => { if (document.body.contains(bb)) { bb.classList.remove('armed'); bb.textContent = 'Borrar'; } }, 4000); return; }
+        await Datos.borrarNota(n.id);
+        cerrarHoja();
+        await recargar();
+        toast('Nota borrada', { texto: 'Deshacer', fn: async () => { await Datos.guardarNota(n); await recargar(); } });
+      };
+      $('.sheet .x').focus();
+    } else $('#noTxt').focus();
+  }
+
   /* ---------- S15 Resumen ---------- */
   function registros() { return hechasTodas(E.tareas, E.org.hechas); }
   function pintarResumen() {
@@ -1288,7 +1395,7 @@
     clearTimeout(envioT);
     envioT = setTimeout(juntar, 2500);
   }
-  const estadoLocal = () => ({ tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, proyectos: E.proys, objetivo: E.objetivo, borrados: E.borrados });
+  const estadoLocal = () => ({ tareas: E.tareas, categorias: E.cats, habitos: E.habs, marcas: E.marcas, proyectos: E.proys, notas: E.notas, objetivo: E.objetivo, borrados: E.borrados });
   function leerCopia(texto) {
     if (!texto) return null;
     const est = JSON.parse(texto);
@@ -1297,7 +1404,9 @@
   }
   /** Escribe en este aparato el estado juntado (sin sellar de nuevo ni avisar de cambio). */
   async function aplicarEstado(est) {
-    await tx(['tareas', 'categorias', 'habitos', 'marcas', 'proyectos'], 'readwrite', async (t) => {
+    await tx(['tareas', 'categorias', 'habitos', 'marcas', 'proyectos', 'notas'], 'readwrite', async (t) => {
+      // Una copia subida por un aparato anterior a la 0.7.0 no trae notas: las de aquí se quedan
+      if (est.notas) { const sn = t.objectStore('notas'); pedir(sn.clear()); est.notas.forEach((x) => pedir(sn.put(x))); }
       const st = t.objectStore('tareas'), sc = t.objectStore('categorias'), sh = t.objectStore('habitos'), sm = t.objectStore('marcas'), sp = t.objectStore('proyectos');
       await Promise.all([st, sh, sm, sp].map((x) => pedir(x.clear())).concat(est.categorias && est.categorias.length ? [pedir(sc.clear())] : []));
       await Promise.all((est.tareas || []).map((x) => pedir(st.put(x)))
@@ -1309,7 +1418,7 @@
     E.borrados = est.borrados || {};
     await Crudo.fijarAjuste('borrados', E.borrados);
     if (est.objetivo) { E.objetivo = Object.assign({}, OBJETIVO_DEF, est.objetivo); await Crudo.fijarAjuste('objetivo', E.objetivo); }
-    E.tareas = await Crudo.todas(); E.cats = await Crudo.categorias(); E.habs = await Crudo.habitos(); E.marcas = await Crudo.marcas(); E.proys = await Crudo.proyectos();
+    E.tareas = await Crudo.todas(); E.cats = await Crudo.categorias(); E.habs = await Crudo.habitos(); E.marcas = await Crudo.marcas(); E.proys = await Crudo.proyectos(); E.notas = await Crudo.notas();
     if (E.pr.abierto && !E.proys.some((p) => p.id === E.pr.abierto)) { E.pr.abierto = null; E.pr.sel = []; E.pr.elegir = false; }
   }
   function paqueteSubida(est) {
@@ -1440,7 +1549,7 @@
         '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Juntar ahora</button></div>' +
         '<div class="sep"></div><h3>Volver a la copia de la hoja</h3><p class="hint">Descarta lo de este aparato que no esté en la hoja y se queda con la copia común. Úsalo solo si algo se ha liado en este aparato.</p>' +
         '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Volver a la copia de la hoja…</button></div>' : '') +
-      '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-5</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
+      '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-6</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
     const msg = (t, err) => { const m = $('#ajMsg'); m.textContent = t; m.classList.toggle('warn', !!err); };
     $('#ajProbar').onclick = async () => {
       const url = $('#ajUrl').value.trim(), clave = $('#ajClave').value.trim();
@@ -1492,17 +1601,21 @@
     const pinta = () => {
       const q = normal($('#buQ').value.trim());
       const hoy = hoyIso();
-      if (q.length < 2) { $('#buRes').innerHTML = '<p class="hint">Escribe al menos 2 letras. Busca en tus tareas (también las hechas y las de tus proyectos) y en las de Asesor, Gestión fincas y AgroServicios.</p>'; return; }
+      if (q.length < 2) { $('#buRes').innerHTML = '<p class="hint">Escribe al menos 2 letras. Busca en tus tareas (también las hechas y las de tus proyectos), en tus notas y en las de Asesor, Gestión fincas y AgroServicios.</p>'; return; }
       const palabras = q.split(/\s+/);
       const res = E.tareas.concat(E.org.pendientes, E.org.hechas).filter((t) => {
         const pr = t.proyecto ? proyDe(t.proyecto) : null;
         const txt = normal([t.titulo, t.notas, t.detalle, t.tipo, (t.subtareas || []).map((x) => x.texto).join(' '), catDe(t.categoria).nombre, pr ? pr.nombre : ''].join(' '));
         return palabras.every((p) => txt.indexOf(p) > -1);
       }).sort((a, b) => (a.estado === b.estado ? ordenTareas(a, b) : a.estado === 'hecha' ? 1 : -1));
-      $('#buRes').innerHTML = res.length ? '<p class="hint">' + res.length + (res.length === 1 ? ' resultado' : ' resultados') + (res.length > 60 ? ' (se ven 60)' : '') + '</p><ul class="list">' + res.slice(0, 60).map((t) => filaTarea(t, hoy)).join('') + '</ul>' : '<div class="empty">Sin resultados.</div>';
+      const notas = ordenarNotas(E.notas.filter((n) => { const c = catNota(n); const txt = normal(n.texto + ' ' + (c ? c.nombre : '')); return palabras.every((p) => txt.indexOf(p) > -1); })).slice(0, 30);
+      const hn = notas.length ? '<h2 class="day">Notas <span>' + notas.length + '</span></h2><ul class="list notas">' + notas.map(filaNota).join('') + '</ul>' : '';
+      $('#buRes').innerHTML = res.length ? '<p class="hint">' + res.length + (res.length === 1 ? ' resultado' : ' resultados') + (res.length > 60 ? ' (se ven 60)' : '') + '</p><ul class="list">' + res.slice(0, 60).map((t) => filaTarea(t, hoy)).join('') + '</ul>' + hn : hn || '<div class="empty">Sin resultados.</div>';
     };
     $('#buQ').oninput = pinta;
     $('#buRes').onclick = async (e) => {
+      const na = e.target.closest('[data-nacc]');
+      if (na) { const nid = na.closest('[data-nota]').dataset.nota; if (na.dataset.nacc === 'fijar') { await fijarNota(nid); pinta(); } else { cerrarHoja(); abrirNota(nid); } return; }
       const acc = e.target.closest('[data-acc]'); if (!acc) return;
       const id = acc.closest('[data-id]').dataset.id;
       if (acc.dataset.acc === 'check') { await completar(id); pinta(); }
@@ -1522,10 +1635,11 @@
     const k = e.key;
     const ir = (tab) => { E.tab = tab; pintar(); window.scrollTo(0, 0); };
     if ((k === 'n' || k === 'N') && E.tab === 'proyectos') { e.preventDefault(); if (E.pr.abierto && $('#piNueva')) $('#piNueva').focus(); else abrirProyecto(null); }
+    else if ((k === 'n' || k === 'N') && E.tab === 'notas') { e.preventDefault(); abrirNota(null); }
     else if (k === 'n' || k === 'N') { e.preventDefault(); abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); }
     else if (k === 'h' || k === 'H') { e.preventDefault(); if (E.tab !== 'habitos') ir('habitos'); editarHabito(null); }
     else if (k === '/') { e.preventDefault(); abrirBuscar(); }
-    else if (k >= '1' && k <= '5') { e.preventDefault(); ir(['tareas', 'habitos', 'calendario', 'proyectos', 'resumen'][Number(k) - 1]); }
+    else if (k >= '1' && k <= '6') { e.preventDefault(); ir(['tareas', 'habitos', 'calendario', 'proyectos', 'notas', 'resumen'][Number(k) - 1]); }
   });
 
   /* ---------- Eventos ---------- */
@@ -1536,7 +1650,7 @@
     pintar();
     window.scrollTo(0, 0);
   });
-  $('#fab').addEventListener('click', () => { if (E.tab === 'habitos') editarHabito(null); else if (E.tab === 'proyectos') abrirProyecto(null); else abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); });
+  $('#fab').addEventListener('click', () => { if (E.tab === 'habitos') editarHabito(null); else if (E.tab === 'proyectos') abrirProyecto(null); else if (E.tab === 'notas') abrirNota(null); else abrirTarea(null, E.tab === 'calendario' ? E.cal.dia : undefined); });
   $('#top').addEventListener('click', (e) => {
     if (e.target.closest('#btnCats')) abrirCategorias();
     if (e.target.closest('#btnObj')) abrirObjetivo();
@@ -1548,6 +1662,10 @@
   let largoHecho = false, largoTs = 0, filaLarga = false;
   $('#view').addEventListener('click', (e) => {
     if (clicProyectos(e)) return;
+    const nf = e.target.closest('[data-nfiltro]');
+    if (nf) { E.notaCat = nf.dataset.nfiltro; pintar(); return; }
+    const na = e.target.closest('[data-nacc]');
+    if (na) { const nid = na.closest('[data-nota]').dataset.nota; if (na.dataset.nacc === 'fijar') fijarNota(nid); else abrirNota(nid); return; }
     const hz = e.target.closest('[data-horiz]');
     if (hz) { E.horizonte = Number(hz.dataset.horiz); E.verLejos = false; pintar(); Crudo.fijarAjuste('horizonte', E.horizonte).catch(() => {}); return; }
     const vl = e.target.closest('[data-verlejos]');
