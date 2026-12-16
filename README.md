@@ -2,11 +2,12 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.7.0.
+Versión 0.7.1.
 
 ## Qué hace ya
 - **Notas** (0.7.0, quinta pestaña): apuntes para tener en cuenta que no son tareas. No cuentan en el objetivo ni en el Resumen.
   - Texto, categoría opcional y 📌 para fijarla arriba. Las demás, la más nueva primero. Filtro por categoría.
+  - Las fijadas salen arriba en Calendario › Semana como «Objetivos de la semana» (0.7.1): se pliegan, se tocan para abrirlas y «+ Añadir» crea otra ya fijada. No salen en semanas pasadas.
   - «Pasar a tarea…» abre una tarea nueva con el apunte (la primera línea es la tarea y el resto, sus notas). Al guardarla, la nota se quita. Con «Deshacer».
   - Salen en el buscador y viajan entre aparatos con la copia común.
 - **Proyectos** (0.6.0, cuarta pestaña):
@@ -121,6 +122,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py` y `horizontal.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py`, `objetivos.py` y `horizontal.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.
