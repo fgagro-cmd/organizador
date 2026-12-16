@@ -55,7 +55,7 @@ with sync_playwright() as p:
     pc.keyboard.press('2'); expect(pc.locator('.tab[aria-current=page]')).to_contain_text('Hábitos')
     pc.locator('.hab', has_text='Leer').locator('.week button[data-dia="2026-11-29"]').click() if pc.locator('.week button[data-dia="2026-11-29"]').count() else None
     pc.screenshot(path=OUT+'/PC-habitos.png')
-    pc.keyboard.press('4'); pc.wait_for_timeout(200); pc.screenshot(path=OUT+'/PC-resumen.png', full_page=True)
+    pc.keyboard.press('6'); pc.wait_for_timeout(200); pc.screenshot(path=OUT+'/PC-resumen.png', full_page=True)
     pc.keyboard.press('1')
     pc.wait_for_timeout(3500)  # se junta solo 2,5 s después del último cambio
     assert hoja.rev>=2, 'el PC no subió sus cambios'

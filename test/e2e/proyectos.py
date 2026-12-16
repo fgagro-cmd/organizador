@@ -137,6 +137,6 @@ with sync_playwright() as p:
     expect(pg.locator('.row', has_text='Elegir instalador')).to_have_count(0)
     # Teclas 1-5
     pg.keyboard.press('4'); expect(pg.locator('.tab[data-tab=proyectos]')).to_have_attribute('aria-current','page')
-    pg.keyboard.press('5'); expect(pg.locator('.tab[data-tab=resumen]')).to_have_attribute('aria-current','page')
+    pg.keyboard.press('6'); expect(pg.locator('.tab[data-tab=resumen]')).to_have_attribute('aria-current','page')
     print('errores:', errs); assert not errs
     print('OK proyectos')
