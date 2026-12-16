@@ -25,7 +25,7 @@ Versión 0.5.1.
 - **Categorías** (✎): Fincas, Asesor, Ventas, Servicios, Casa, Personal, Proyectos y Ocio.
   - Se puede cambiar el nombre, el icono, el color y el orden, ocultar y crear nuevas.
   - Fincas, Asesor y Servicios reciben las tareas de Organización de tus apps y no se pueden borrar. Personal tampoco, porque es donde van las tareas sin categoría.
-- **Calendario**: mes con puntos por categoría y lista del día («+ Tarea el 3 dic»), y vista de semana.
+- **Calendario**: mes con puntos por categoría y lista del día («+ Tarea el 3 dic»), y vista de semana (solo lo pendiente desde la 0.6.3; lo hecho se ve en el mes, tocando el día).
 
 - **Organización** de Asesor, Gestión fincas y AgroServicios:
   - Sus tareas pendientes salen en la lista y en el calendario, cada una en su categoría (Asesor, Fincas, Servicios), con línea discontinua y sin casilla.
