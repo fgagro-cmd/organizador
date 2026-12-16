@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.6.2';
+  const VERSION_APP = '0.6.3';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -301,7 +301,7 @@
       h += '<div class="semana-dias">';
       for (let i = 0; i < 7; i++) {
         const d = sumarDias(lunes, i);
-        const ts = tareasDelDia(visibles(), d);
+        const ts = tareasDelDia(visibles(), d).filter((t) => t.estado !== 'hecha'); // la semana es para planificar: solo lo pendiente (0.6.3)
         h += '<section class="semana-dia"><h2 class="day' + (d === hoy ? ' is-today' : '') + '"><button type="button" class="fold" data-dia="' + d + '" data-irmes="1">' + esc((d === hoy ? 'Hoy · ' : '') + textoDiaLargo(d)) + '</button> <span>' + (ts.length || '') + '</span></h2>';
         h += ts.length ? '<ul class="list">' + ts.map((t) => filaTarea(t, hoy, { sinFecha: true })).join('') + '</ul>' : '<p class="hint week-empty">—</p>';
         h += '</section>';
