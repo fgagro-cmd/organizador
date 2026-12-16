@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.7.0';
+  const VERSION_APP = '0.7.1';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -109,7 +109,7 @@
   /* ---------- Estado y utilidades ---------- */
   const hoy0 = hoyIso();
   const E = {
-    tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false },
+    tab: 'tareas', filtro: 'todas', tareas: [], cats: [], plegadas: { hechas: false, objetivos: false },
     org: { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' },
     horizonte: 15, verLejos: false, borrados: {}, habs: [], marcas: [], habFiltro: 'hoy', res: { vista: 'semana' }, proys: [], pr: { filtro: 'activo', q: '', abierto: null, sel: [], elegir: false, verHechas: false }, notas: [], notaCat: '', objetivo: Object.assign({}, OBJETIVO_DEF),
     con: { url: '', clave: '', copia: null, pendiente: false, enviando: false, error: '', cal: null, rev: 0, otraVez: false },
@@ -311,6 +311,7 @@
       const dom = sumarDias(lunes, 6);
       const tit = deIso(lunes).getDate() + ' ' + MESES_L[deIso(lunes).getMonth()].slice(0, 3) + ' – ' + deIso(dom).getDate() + ' ' + MESES_L[deIso(dom).getMonth()].slice(0, 3);
       h += '<div class="cal cal-week"><div class="cal-head"><button type="button" data-semana="-1" aria-label="Semana anterior">‹</button><span>' + tit + '</span><button type="button" data-semana="1" aria-label="Semana siguiente">›</button></div></div>';
+      if (dom >= hoy) h += htmlObjetivos(); // en semanas pasadas no: las fijadas son las de ahora
       h += '<div class="semana-dias">';
       for (let i = 0; i < 7; i++) {
         const d = sumarDias(lunes, i);
@@ -1189,6 +1190,14 @@
       '<button type="button" class="npin" data-nacc="fijar" aria-pressed="' + !!n.fijada + '" aria-label="' + (n.fijada ? 'Quitar de arriba' : 'Fijar arriba') + '">📌</button>' +
       '<div class="sub">' + (c ? '<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>' : '') + '<span>' + esc(diaNota(n)) + '</span></div></li>';
   }
+  /** Notas fijadas arriba de Calendario › Semana, como objetivos de la semana (0.7.1). */
+  function htmlObjetivos() {
+    const fij = ordenarNotas(E.notas.filter((n) => n.fijada));
+    if (!fij.length) return '<button type="button" class="lejos obj-vacio" data-objnuevo="1">📌 + Objetivo de la semana</button>';
+    const pleg = E.plegadas.objetivos;
+    return '<section class="card objs" aria-label="Objetivos de la semana"><div class="objs-top"><button type="button" class="fold" data-objplegar="1" aria-expanded="' + !pleg + '">📌 Objetivos de la semana · ' + fij.length + (pleg ? ' ▸' : ' ▾') + '</button><button type="button" class="objs-mas" data-objnuevo="1" aria-label="Añadir objetivo">+ Añadir</button></div>' +
+      (pleg ? '' : '<ul>' + fij.map((n) => { const c = catNota(n); return '<li class="' + (c ? 'c-' + c.color : '') + '" data-nota="' + esc(n.id) + '"><button type="button" data-nacc="abrir"><span>' + esc(n.texto) + '</span></button></li>'; }).join('') + '</ul>') + '</section>';
+  }
   function pintarNotas() {
     const usadas = catsOrden().filter((c) => E.notas.some((n) => n.categoria === c.id));
     if (E.notaCat && !usadas.some((c) => c.id === E.notaCat)) E.notaCat = '';
@@ -1205,17 +1214,17 @@
     n.fijada = !n.fijada;
     await Datos.guardarNota(n);
     pintar();
-    toast(n.fijada ? 'Fijada arriba' : 'Ya no está fijada');
+    toast(n.fijada ? 'Fijada: sale también en Calendario › Semana' : 'Ya no está fijada');
   }
-  function abrirNota(id) {
+  function abrirNota(id, fijada) {
     const n = id ? E.notas.find((x) => x.id === id) : null;
     if (id && !n) return;
-    const f = n ? Object.assign({}, n) : { texto: '', categoria: E.tab === 'notas' && E.notaCat ? E.notaCat : null, fijada: false };
-    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="noTit"><header><h2 id="noTit">' + (n ? 'Nota' : 'Nueva nota') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
+    const f = n ? Object.assign({}, n) : { texto: '', categoria: E.tab === 'notas' && E.notaCat ? E.notaCat : null, fijada: !!fijada };
+    abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="noTit"><header><h2 id="noTit">' + (n ? 'Nota' : fijada ? 'Nuevo objetivo' : 'Nueva nota') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
       '<form class="sheet-body" id="noForm" novalidate>' +
       '<label class="fld" id="fldNo"><span>Apunte</span><textarea id="noTxt" rows="5" maxlength="' + MAX_NOTA + '" placeholder="Lo que tienes que tener en cuenta…">' + esc(f.texto) + '</textarea><div class="msg" id="noMsg" hidden></div></label>' +
       '<fieldset class="fld"><legend>Categoría (opcional)</legend><div class="chips wrap" id="noCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
-      '<div class="fld"><button type="button" class="chip" id="noFij" aria-pressed="' + f.fijada + '">📌 Fijar arriba</button></div>' +
+      '<div class="fld"><button type="button" class="chip" id="noFij" aria-pressed="' + f.fijada + '">📌 Fijar: arriba y en la semana</button></div>' +
       (n ? '<div class="actions"><button type="button" class="btn" id="noTarea">Pasar a tarea…</button></div>' : '') +
       '<div class="actions' + (n ? ' two' : '') + '">' + (n ? '<button type="button" class="btn danger" id="noBorrar">Borrar</button>' : '') + '<button type="submit" class="btn primary" id="noGuardar">Guardar</button></div></form></section>');
     $('#noCat').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.categoria = f.categoria === b.dataset.v ? null : b.dataset.v; elegir($('#noCat'), f.categoria); } }; // otro toque la quita
@@ -1241,7 +1250,7 @@
       if (!n && E.notaCat && g.categoria !== E.notaCat) E.notaCat = ''; // que se vea la recién apuntada
       cerrarHoja();
       await recargar();
-      if (!n) toast('Nota guardada');
+      if (!n) toast(g.fijada ? 'Guardada y fijada en la semana' : 'Nota guardada');
     };
     if (n) {
       $('#noTarea').onclick = async () => {
@@ -1662,6 +1671,8 @@
   let largoHecho = false, largoTs = 0, filaLarga = false;
   $('#view').addEventListener('click', (e) => {
     if (clicProyectos(e)) return;
+    if (e.target.closest('[data-objnuevo]')) { abrirNota(null, true); return; }
+    if (e.target.closest('[data-objplegar]')) { E.plegadas.objetivos = !E.plegadas.objetivos; pintar(); Crudo.fijarAjuste('objPlegados', E.plegadas.objetivos).catch(() => {}); return; }
     const nf = e.target.closest('[data-nfiltro]');
     if (nf) { E.notaCat = nf.dataset.nfiltro; pintar(); return; }
     const na = e.target.closest('[data-nacc]');
@@ -1850,6 +1861,7 @@
       E.marcas = await Datos.marcas();
       const ob = await Datos.ajuste('objetivo'); if (ob) E.objetivo = Object.assign({}, OBJETIVO_DEF, ob);
       const vr = await Datos.ajuste('vistaResumen'); if (vr) E.res.vista = vr;
+      E.plegadas.objetivos = !!(await Datos.ajuste('objPlegados'));
       const hz = await Datos.ajuste('horizonte'); if (typeof hz === 'number') E.horizonte = hz;
       const f = await Datos.ajuste('filtro');
       if (f && (f === 'todas' || f === 'hoy' || E.cats.some((c) => c.id === f && !c.oculta))) E.filtro = f;
