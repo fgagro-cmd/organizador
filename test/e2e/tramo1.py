@@ -63,7 +63,7 @@ with sync_playwright() as p:
     pg.click('.lejos'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(1)
     pg.click('.lejos'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(0)
     pg.click('[data-horiz="0"]'); expect(pg.locator('.row', has_text='Renovar seguro')).to_have_count(1); expect(pg.locator('.lejos')).to_have_count(0)
-    pg.click('[data-horiz="7"]'); pg.reload(); pg.wait_for_timeout(400)
+    pg.click('[data-horiz="7"]'); pg.wait_for_timeout(400); pg.reload(); pg.wait_for_timeout(400)
     expect(pg.locator('.horiz [aria-pressed=true]')).to_have_text('7 días')   # se recuerda en el aparato
     pg.screenshot(path=OUT+'/S01-horizonte.png', full_page=True)
     pg.click('[data-horiz="15"]')
