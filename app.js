@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.7.1';
+  const VERSION_APP = '0.7.2';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -1438,7 +1438,7 @@
     try {
       return {
         version: VERSION_APP,
-        estado: JSON.stringify(Object.assign({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso() }, est)),
+        estado: JSON.stringify(Object.assign({ app: 'organizador', version: VERSION_APP, guardado: ahoraIso(), firma: firmaCopia(est) }, est)),
         tablas: tablasCopia(E.tareas, E.cats).concat(tablasHabitos(hoy), [tablaProyectos(est.proyectos || [], E.tareas)]),
         cal: calendarioCopia(E.tareas, E.cats),
         calHabitos: E.habs.filter((x) => !x.archivado && x.aviso).map((x) => ({ id: x.id, nombre: x.nombre, icono: x.icono, aviso: x.aviso, inicio: x.inicio > hoy ? x.inicio : hoy, frecuencia: x.frecuencia, texto: textoFrecuencia(x.frecuencia) })),
@@ -1451,12 +1451,19 @@
     if (E.con.enviando) { E.con.otraVez = true; return; }
     if (!navigator.onLine) { E.con.error = ''; pintarCabecera(); return; }
     E.con.enviando = true; E.con.otraVez = false; pintarCabecera();
-    let recibidos = 0;
+    let recibidos = 0, mirar = [], rehecha = false;
     try {
       let rem = await llamar('bajar');
       for (let intento = 0; intento < 4; intento++) {
-        const remoto = leerCopia(rem.estado);
-        const r = fusionar(estadoLocal(), remoto, ahoraIso());
+        // En la copia también puede escribir una IA: se revisa antes de juntar (0.7.2)
+        let crudo = null;
+        try { crudo = leerCopia(rem.estado); }
+        catch (err) { if (!(err instanceof SyntaxError) || virgen(estadoLocal())) throw err; rehecha = true; } // copia ilegible: se rehace con lo de este aparato
+        const ahora = ahoraIso(), rv = revisarCopia(crudo, E.cats, ahora), aqui = revisarCopia(estadoLocal(), E.cats, ahora);
+        rv.mirar.forEach((t) => { if (!mirar.some((x) => x.id === t.id)) mirar.push(t); });
+        const r = fusionar(aqui.estado, rv.estado, ahora);
+        // Si se arregló algo, o alguien escribió sin pasar por la app, se sube para poner al día las pestañas y Calendar
+        if (rv.arreglos || (crudo && crudo.firma && crudo.firma !== firmaCopia(crudo))) r.subir = true;
         if (r.recibidos && huella(r.estado) !== huella(estadoLocal())) { await aplicarEstado(r.estado); recibidos += r.recibidos; }
         if (!r.subir) { E.con.rev = rem.rev || 0; break; }
         const sub = await llamar('subir', Object.assign({ rev: rem.rev || 0 }, paqueteSubida(r.estado))).catch((err) => { if (/conflicto/.test(err.message)) return null; throw err; });
@@ -1469,7 +1476,11 @@
       }
       E.con.copia = ahoraIso(); E.con.pendiente = false; E.con.error = '';
       await Crudo.fijarAjuste('pendiente', false); await Crudo.fijarAjuste('copia', E.con.copia); await Crudo.fijarAjuste('rev', E.con.rev);
-      if (recibidos) { pintar(); toast(recibidos === 1 ? '1 cambio recibido de tus otros aparatos' : recibidos + ' cambios recibidos de tus otros aparatos'); }
+      if (recibidos) pintar();
+      mirar = mirar.filter((t) => E.tareas.some((x) => x.id === t.id));
+      if (rehecha) toast('La copia de la hoja estaba dañada: se ha rehecho con lo de este aparato', { texto: 'Vale', fn: () => {} });
+      else if (mirar.length) toast(mirar.length === 1 ? 'Revisa la fecha y las notas: «' + corto(mirar[0].titulo, 40) + '»' : mirar.length + ' tareas llegaron con datos raros: revísalas', { texto: 'Ver', fn: () => abrirTarea(mirar[0].id) });
+      else if (recibidos) toast(recibidos === 1 ? '1 cambio recibido' : recibidos + ' cambios recibidos');
     } catch (err) {
       E.con.error = err.message || String(err);
     } finally {
@@ -1592,7 +1603,7 @@
           const r = await llamar('bajar');
           const est = leerCopia(r.estado);
           if (!est) throw new Error('la hoja aún no tiene copia');
-          await aplicarEstado(Object.assign({ borrados: {} }, est));
+          await aplicarEstado(Object.assign({ borrados: {} }, revisarCopia(est, E.cats, ahoraIso()).estado));
           E.con.rev = r.rev || 0; E.con.pendiente = false; E.con.copia = ahoraIso();
           await Crudo.fijarAjuste('pendiente', false); await Crudo.fijarAjuste('rev', E.con.rev);
           cerrarHoja(); pintar();

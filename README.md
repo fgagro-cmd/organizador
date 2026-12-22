@@ -2,9 +2,15 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.7.1.
+Versión 0.7.2.
 
 ## Qué hace ya
+- **Apuntes de una IA** (0.7.2): si Muse, Claude u otra IA escribe en la copia común, la app revisa cada tarea antes de guardarla (`revisar.js`).
+  - Fechas y horas en otro formato se convierten. Si no se entienden, la tarea queda sin fecha y lo escrito va a sus notas.
+  - Categoría desconocida → Personal. Prioridad, estado, subtareas y demás datos que falten se rellenan.
+  - Avisa con «Revisa la fecha y las notas…» y «Ver». La copia arreglada vuelve a la hoja.
+  - Lo que se apunte desde fuera pone al día las pestañas y Calendar al abrir la app.
+  - Si la copia de la hoja queda ilegible, se rehace con lo del aparato.
 - **Notas** (0.7.0, quinta pestaña): apuntes para tener en cuenta que no son tareas. No cuentan en el objetivo ni en el Resumen.
   - Texto, categoría opcional y 📌 para fijarla arriba. Las demás, la más nueva primero. Filtro por categoría.
   - Las fijadas salen arriba en Calendario › Semana como «Objetivos de la semana» (0.7.1): se pliegan, se tocan para abrirlas y «+ Añadir» crea otra ya fijada. No salen en semanas pasadas.
@@ -108,6 +114,9 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 - No hace falta tocar el script: las notas viajan con la copia común. No tienen pestaña propia en la hoja.
 - Actualiza todos los aparatos: uno con una versión anterior no enseña las notas, aunque tampoco las borra.
 
+### Paso a la 0.7.2 (apuntes de una IA)
+- No hace falta tocar el script ni la hoja. Actualiza todos los aparatos.
+
 Cuando cambie `Codigo.gs`:
 1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
@@ -122,6 +131,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py`, `objetivos.py` y `horizontal.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py`, `objetivos.py`, `revisar.py` y `horizontal.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.
