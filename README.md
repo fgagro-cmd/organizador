@@ -117,6 +117,12 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 ### Paso a la 0.7.2 (apuntes de una IA)
 - No hace falta tocar el script ni la hoja. Actualiza todos los aparatos.
 
+### Puerta para una IA (Muse, Claude…)
+- En `Codigo.gs`, `CLAVE_IA` es una clave solo para la IA: 16 letras y números o más, distinta de `CLAVE`. Sin ponerla, la puerta está cerrada.
+- Petición: POST a `…/exec?clave=CLAVE_IA` con un JSON `{"accion": …}`. Acciones: `probar`, `tareas`, `habitos`, `apuntar`, `cambiar`, `completar` y `marcar`.
+- Comprueba los datos y, si algo no está claro, no guarda y dice qué falta. No puede borrar, ni bajar o subir la copia, ni leer tus otras apps.
+- Para cortarle el paso: cambia `CLAVE_IA` y publica una nueva versión. Tus aparatos no se enteran.
+
 Cuando cambie `Codigo.gs`:
 1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
