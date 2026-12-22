@@ -28,9 +28,16 @@
  * 4) Los hábitos con aviso van al calendario «Hábitos» (aparte del tuyo) como evento repetitivo a su hora,
  *    con aviso a la hora. Cada día, días concretos o un día al mes se repiten así; «X veces por semana/mes»
  *    y «cada N días» llevan aviso diario (o cada N días). Al quitar el aviso o archivar el hábito, se borra.
+ *
+ * 5) Puerta para una IA (Muse, Claude…), con su propia clave CLAVE_IA (22/12/2026):
+ *    solo puede ver tus tareas propias pendientes y tus hábitos, apuntar, cambiar y completar tareas y marcar hábitos.
+ *    No puede borrar, ni bajar o subir la copia, ni ver las hojas de tus otras apps.
+ *    La clave va en la dirección (…/exec?clave=…) porque un script de Google no puede leer cabeceras.
+ *    Para cortarle el paso: cambia CLAVE_IA y publica una nueva versión. Tus aparatos no se enteran.
  */
 
 const CLAVE = 'CAMBIA-ESTA-CLAVE'; // la misma que escribes en la app (⚙ Ajustes → Conexión)
+const CLAVE_IA = 'CAMBIA-ESTA-OTRA-CLAVE'; // solo para la IA: distinta de la de arriba, 16 letras y números o más. Sin cambiar, la puerta está cerrada
 const HOJAS = {
   asesor: 'PEGA-AQUI-EL-ID-DE-LA-HOJA-ASESOR',
   fincas: 'PEGA-AQUI-EL-ID-DE-LA-HOJA-STOCK-FINCAS',
@@ -51,8 +58,11 @@ function doGet() {
 }
 
 function doPost(e) {
-  let req;
-  try { req = JSON.parse(e.postData.contents); } catch (err) { return salida({ ok: false, error: 'petición no válida' }); }
+  let req = null;
+  try { req = JSON.parse(e.postData.contents); } catch (err) { req = null; }
+  const enDireccion = (e && e.parameter) || {};
+  if (enDireccion.clave !== undefined || (req && req.clave === CLAVE_IA)) return salida(puertaIA(enDireccion, req));
+  if (!req) return salida({ ok: false, error: 'petición no válida' });
   if (!req || req.clave !== CLAVE) return salida({ ok: false, error: 'clave' });
   try {
     if (req.accion === 'ping') return salida({ ok: true, hojas: hojasConfiguradas() });
@@ -365,4 +375,184 @@ function autorizar() {
     const f = r.fuentes[k];
     Logger.log(k + ': ' + (f.ok ? f.tareas.length + ' pendientes, ' + f.hechas.length + ' hechas' : 'ERROR ' + f.error));
   });
+}
+
+/* ---------- 5) Puerta para una IA ---------- */
+const IA_PRIORIDADES = ['Alta', 'Media', 'Baja'];
+
+function iaAbierta() { return /^[A-Za-z0-9]{16,}$/.test(CLAVE_IA) && CLAVE_IA !== CLAVE; }
+
+function puertaIA(dir, cuerpo) {
+  if (!iaAbierta()) return { ok: false, error: 'La puerta para la IA está cerrada: falta poner CLAVE_IA en el script (16 letras y números o más, distinta de CLAVE)' };
+  if ((dir.clave !== undefined ? dir.clave : cuerpo.clave) !== CLAVE_IA) return { ok: false, error: 'clave' };
+  const req = Object.assign({}, dir, cuerpo && typeof cuerpo === 'object' ? cuerpo : {});
+  const acciones = { probar: iaProbar, tareas: iaTareas, habitos: iaHabitos, apuntar: iaApuntar, cambiar: iaCambiar, completar: iaCompletar, marcar: iaMarcar };
+  const accion = String(req.accion || '');
+  const hacer = Object.prototype.hasOwnProperty.call(acciones, accion) ? acciones[accion] : null; // solo las de la lista
+  if (!hacer) return { ok: false, error: 'Acción desconocida. Puedes usar: probar, tareas, habitos, apuntar, cambiar, completar, marcar' };
+  const lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    const c = leerEstado();
+    let est = null;
+    try { est = JSON.parse(c.estado); } catch (err) { est = null; }
+    if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas)) return { ok: false, error: 'La copia del Organizador no se puede leer: abre la app con conexión y repite' };
+    return hacer(est, req, c.rev);
+  } catch (err) {
+    if (err && err.ia) return { ok: false, error: err.message };
+    throw err;
+  } finally { lock.releaseLock(); }
+}
+
+function iaError(texto) { const e = new Error(texto); e.ia = true; return e; }
+function iaLlano(x) { return String(x === null || x === undefined ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+function iaHoy() { return Utilities.formatDate(new Date(), zona(), 'yyyy-MM-dd'); }
+function iaGuardar(est, rev) { guardarCopia(JSON.stringify(est), new Date().toISOString(), rev + 1); return rev + 1; }
+function iaCategoria(est, id) { return (est.categorias || []).filter(function (c) { return c.id === id; })[0] || { id: id, nombre: id, icono: '' }; }
+function iaVer(est, t) {
+  return { id: t.id, titulo: t.titulo, fecha: t.fecha || null, hora: t.hora || null, categoria: iaCategoria(est, t.categoria).nombre, prioridad: t.prioridad, notas: t.notas || '',
+    subtareas: (t.subtareas || []).map(function (x) { return (x.hecha ? '✓ ' : '· ') + x.texto; }), se_repite: !!t.repetir, estado: t.estado };
+}
+function iaPropias(est) { return est.tareas.filter(function (t) { return t && t.id && !t.org && !t.enProyecto; }); }
+
+function iaFecha(v, nombre) {
+  if (v === null || v === undefined || v === '' || v === 'null') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v));
+  const d = m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null;
+  if (!d || +m[1] < 2020 || +m[1] > 2099 || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) throw iaError('No entiendo la ' + nombre + ' «' + v + '». Usa AAAA-MM-DD y un día que exista. Hoy es ' + iaHoy());
+  return String(v);
+}
+function iaHora(v) {
+  if (v === null || v === undefined || v === '' || v === 'null') return null;
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v))) throw iaError('No entiendo la hora «' + v + '». Usa HH:MM');
+  return String(v);
+}
+
+/** Comprueba los datos que vengan y devuelve solo esos, ya en el formato de la app. */
+function iaDatos(est, req) {
+  const d = {};
+  if (req.titulo !== undefined) {
+    d.titulo = String(req.titulo).replace(/\s+/g, ' ').trim();
+    if (!d.titulo) throw iaError('Falta el título de la tarea');
+    if (d.titulo.length > 200) throw iaError('El título pasa de 200 caracteres: acórtalo y pon el resto en notas');
+  }
+  if (req.fecha !== undefined) d.fecha = iaFecha(req.fecha, 'fecha');
+  if (req.hora !== undefined) d.hora = iaHora(req.hora);
+  if (req.categoria !== undefined && iaLlano(req.categoria)) {
+    const n = iaLlano(req.categoria);
+    const c = (est.categorias || []).filter(function (x) { return iaLlano(x.id) === n || iaLlano(x.nombre) === n; })[0];
+    if (!c) throw iaError('No existe la categoría «' + req.categoria + '». Hay: ' + (est.categorias || []).map(function (x) { return x.nombre; }).join(', '));
+    d.categoria = c.id;
+  }
+  if (req.prioridad !== undefined && iaLlano(req.prioridad)) {
+    d.prioridad = IA_PRIORIDADES.filter(function (x) { return iaLlano(x) === iaLlano(req.prioridad); })[0];
+    if (!d.prioridad) throw iaError('Prioridad no válida: Alta, Media o Baja');
+  }
+  if (req.notas !== undefined) d.notas = String(req.notas === null ? '' : req.notas).slice(0, 4000);
+  return d;
+}
+
+/** Busca una tarea pendiente por id. */
+function iaBuscar(est, id) {
+  const t = iaPropias(est).filter(function (x) { return x.id === id; })[0];
+  if (!t) throw iaError('No encuentro una tarea con ese id. Pide «tareas» y usa el id que salga');
+  return t;
+}
+
+/** Deja el evento de una tarea como toca, sin mirar los demás. Si Calendar falla, la tarea ya está guardada y la app lo arregla al abrirse. */
+function iaCalendario(est, t) {
+  try {
+    const cal = calendarioTareas(), marca = '[or:' + t.id + ']';
+    const ahora = Date.now();
+    cal.getEvents(new Date(ahora - 730 * 864e5), new Date(ahora + 730 * 864e5)).forEach(function (ev) { if ((ev.getDescription() || '').indexOf(marca) > -1) ev.deleteEvent(); });
+    if (t.estado === 'hecha' || !t.fecha) return true;
+    const c = iaCategoria(est, t.categoria), tz = Session.getScriptTimeZone();
+    const x = { id: t.id, titulo: t.titulo, prioridad: t.prioridad, icono: c.icono, categoria: c.nombre, notas: t.notas || '', subtareas: (t.subtareas || []).map(function (s) { return (s.hecha ? '✓ ' : '· ') + s.texto; }).join('\n') };
+    let ev;
+    if (t.hora) { const ini = Utilities.parseDate(t.fecha + ' ' + t.hora, tz, 'yyyy-MM-dd HH:mm'); ev = cal.createEvent(tituloEvento(x), ini, new Date(ini.getTime() + 30 * 60000), { description: textoEvento(x) }); }
+    else ev = cal.createAllDayEvent(tituloEvento(x), Utilities.parseDate(t.fecha, tz, 'yyyy-MM-dd'), { description: textoEvento(x) });
+    ev.removeAllReminders();
+    if (t.aviso !== null && t.aviso !== undefined && t.aviso !== '') ev.addPopupReminder(Number(t.aviso));
+    return true;
+  } catch (err) { return false; }
+}
+
+function iaProbar(est, req, rev) {
+  return { ok: true, mensaje: 'Organizador conectado', hoy: iaHoy(), rev: rev, pendientes: iaPropias(est).filter(function (t) { return t.estado !== 'hecha'; }).length, categorias: (est.categorias || []).map(function (c) { return c.nombre; }) };
+}
+
+/** Pendientes propias, por fecha. Opcional: desde y hasta (AAAA-MM-DD). */
+function iaTareas(est, req) {
+  const desde = iaFecha(req.desde, 'fecha «desde»'), hasta = iaFecha(req.hasta, 'fecha «hasta»');
+  const xs = iaPropias(est).filter(function (t) { return t.estado !== 'hecha' && (!desde || (t.fecha && t.fecha >= desde)) && (!hasta || (t.fecha && t.fecha <= hasta)); });
+  xs.sort(function (a, b) { const x = (a.fecha || '9') + (a.hora || '99'), y = (b.fecha || '9') + (b.hora || '99'); return x < y ? -1 : x > y ? 1 : 0; });
+  return { ok: true, hoy: iaHoy(), tareas: xs.map(function (t) { return iaVer(est, t); }) };
+}
+
+function iaApuntar(est, req, rev) {
+  const d = iaDatos(est, Object.assign({ titulo: '' }, req)), ahora = new Date().toISOString();
+  if (d.hora && !d.fecha) throw iaError('Con hora hace falta también la fecha');
+  // Si la IA repite la misma petición (porque no le llegó la respuesta), no se duplica
+  const igual = iaPropias(est).filter(function (t) { return t.estado !== 'hecha' && iaLlano(t.titulo) === iaLlano(d.titulo) && (t.fecha || null) === (d.fecha || null); })[0];
+  if (igual) return { ok: true, repetida: true, mensaje: 'Esa tarea ya estaba apuntada para ese día: no se ha duplicado', tarea: iaVer(est, igual) };
+  const base = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let subs = req.subtareas;
+  if (typeof subs === 'string') subs = subs.split('\n');
+  const t = {
+    id: 'ta-ia-' + base, destacada: false, estado: 'pendiente', hecha: null, orden: 0, creada: ahora, modificada: ahora,
+    titulo: d.titulo, categoria: d.categoria || 'personal', fecha: d.fecha || null, hora: d.hora || null, prioridad: d.prioridad || 'Media', aviso: null, repetir: null, notas: d.notas || '',
+    subtareas: (Array.isArray(subs) ? subs : []).map(function (x, i) { return { id: 'st-ia-' + base + i, texto: String((x && x.texto) || (typeof x === 'string' ? x : '')).trim().slice(0, 200), hecha: false }; }).filter(function (x) { return x.texto; }),
+  };
+  est.tareas.push(t);
+  const r = iaGuardar(est, rev);
+  return { ok: true, mensaje: 'Apuntada', rev: r, calendario: iaCalendario(est, t), tarea: iaVer(est, t) };
+}
+
+function iaCambiar(est, req, rev) {
+  const t = iaBuscar(est, req.id), d = iaDatos(est, req);
+  if (t.estado === 'hecha') throw iaError('Esa tarea ya está hecha');
+  if (!Object.keys(d).length) throw iaError('No has dicho qué cambiar: titulo, fecha, hora, categoria, prioridad o notas');
+  if (t.repetir && d.fecha !== undefined) throw iaError('Esa tarea se repite: la fecha se cambia en la app');
+  Object.assign(t, d);
+  if (!t.fecha) { if (d.hora) throw iaError('Con hora hace falta también la fecha'); t.hora = null; t.aviso = null; }
+  t.modificada = new Date().toISOString();
+  const r = iaGuardar(est, rev);
+  // Las que se repiten llevan más texto en su evento: ese lo pone al día la app
+  return { ok: true, mensaje: 'Cambiada', rev: r, calendario: t.repetir ? false : iaCalendario(est, t), tarea: iaVer(est, t) };
+}
+
+function iaCompletar(est, req, rev) {
+  const t = iaBuscar(est, req.id);
+  if (t.estado === 'hecha') return { ok: true, mensaje: 'Ya estaba hecha', tarea: iaVer(est, t) };
+  if (t.repetir) throw iaError('Esa tarea se repite: márcala en la app, que es la que crea la siguiente');
+  const dia = iaFecha(req.dia, 'fecha «dia»') || iaHoy();
+  if (dia > iaHoy()) throw iaError('No se puede dar por hecha en un día que no ha llegado');
+  t.estado = 'hecha'; t.hecha = dia; t.modificada = new Date().toISOString();
+  const r = iaGuardar(est, rev);
+  return { ok: true, mensaje: 'Hecha', rev: r, calendario: iaCalendario(est, t), tarea: iaVer(est, t) };
+}
+
+function iaHabitos(est) {
+  const hoy = iaHoy();
+  return { ok: true, hoy: hoy, habitos: (est.habitos || []).filter(function (h) { return h && !h.archivado; }).map(function (h) {
+    const m = (est.marcas || []).filter(function (x) { return x.habito === h.id && x.fecha === hoy; })[0];
+    return { id: h.id, nombre: h.nombre, meta: h.medida ? h.medida.meta + ' ' + h.medida.unidad : null, hoy: m ? m.estado : 'sin marcar' };
+  }) };
+}
+
+/** Marca un hábito como hecho (por id o nombre). Si se mide, hace falta la cantidad. */
+function iaMarcar(est, req, rev) {
+  const n = iaLlano(req.habito);
+  const xs = (est.habitos || []).filter(function (h) { return h && !h.archivado && (h.id === req.habito || iaLlano(h.nombre) === n); });
+  if (xs.length !== 1) throw iaError((xs.length ? 'Hay varios hábitos con ese nombre: usa el id. ' : 'No encuentro ese hábito. ') + 'Hay: ' + (est.habitos || []).filter(function (h) { return !h.archivado; }).map(function (h) { return h.nombre; }).join(', '));
+  const h = xs[0], dia = iaFecha(req.dia, 'fecha «dia»') || iaHoy();
+  if (dia > iaHoy()) throw iaError('No se puede marcar un día que no ha llegado');
+  let cantidad = null;
+  if (h.medida) {
+    cantidad = Number(String(req.cantidad === undefined || req.cantidad === null ? '' : req.cantidad).replace(',', '.') || NaN);
+    if (!(cantidad > 0)) throw iaError('Falta la cantidad (' + h.medida.unidad + ')');
+  }
+  est.marcas = (est.marcas || []).filter(function (x) { return !(x.habito === h.id && x.fecha === dia); });
+  est.marcas.push({ habito: h.id, fecha: dia, estado: 'hecho', cantidad: cantidad, nota: '', modificada: new Date().toISOString() });
+  return { ok: true, mensaje: 'Marcado', rev: iaGuardar(est, rev), habito: h.nombre, dia: dia, cantidad: cantidad };
 }
