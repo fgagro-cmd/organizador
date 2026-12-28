@@ -93,3 +93,60 @@ test('copia vacía o dañada: no escribe; Calendar sin permiso: la tarea se guar
   assert.match(montar('{"app":"organ').ia({ accion: 'apuntar', titulo: 'x' }).error, /no se puede leer/); assert.match(montar().ia({ accion: 'probar' }).error, /no se puede leer/);
   const m = montar(EST(), undefined, true); const r = m.ia({ accion: 'apuntar', titulo: 'x', fecha: '2026-12-23' }); assert.strictEqual(r.ok, true); assert.strictEqual(r.calendario, false); assert.strictEqual(m.est().tareas.length, 4);
 });
+
+/* ---------- 28/12/2026: historial_habitos, crear_habito, completadas y marcar ampliado ---------- */
+const G = require('../seguimiento.js'), { sumarDias } = require('../logic.js');
+const dia = (n) => sumarDias(hoy, n);
+test('historial_habitos: 7 días por defecto; distingue sin marcar, no tocaba y cantidad; no guarda nada', () => {
+  const e = EST(); e.habitos.push({ id: 'ha-3', nombre: 'Viejo', medida: null, archivado: true });
+  e.marcas = [{ habito: 'ha-1', fecha: dia(-1), estado: 'no', cantidad: null }, { habito: 'ha-1', fecha: dia(-6), estado: 'saltado', cantidad: null }, { habito: 'ha-1', fecha: dia(-7), estado: 'hecho', cantidad: null }, { habito: 'ha-2', fecha: hoy, estado: 'parcial', cantidad: 5 }];
+  const m = montar(e); let r = m.ia({ accion: 'historial_habitos' });
+  assert.strictEqual(r.ok, true); assert.deepStrictEqual([r.desde, r.hasta], [dia(-6), hoy]); assert.deepStrictEqual(r.habitos.map((h) => h.id), ['ha-1', 'ha-2']);
+  assert.deepStrictEqual(r.habitos[0].marcas.map((x) => x.estado), ['saltado', 'sin marcar', 'sin marcar', 'sin marcar', 'sin marcar', 'no', 'sin marcar']);
+  assert.deepStrictEqual(r.habitos[1].marcas[6], { fecha: hoy, estado: 'parcial', cantidad: 5 }); assert.strictEqual('cantidad' in r.habitos[0].marcas[0], false);
+  r = m.ia({ accion: 'Historial hábitos', desde: dia(-7), hasta: dia(-7) }); assert.deepStrictEqual(r.habitos[0].marcas, [{ fecha: dia(-7), estado: 'hecho' }]);
+  assert.strictEqual(m.ia({ accion: 'historial_habitos', desde: dia(-1), hasta: '2099-01-01' }).habitos[0].marcas.length, 2);
+  [[{ desde: '1/12/2026' }, /AAAA-MM-DD/], [{ desde: dia(0), hasta: dia(-2) }, /posterior/], [{ desde: dia(3) }, /no ha llegado/], [{ desde: dia(-800) }, /un año/]].forEach(([o, re]) => { const x = m.ia(Object.assign({ accion: 'historial_habitos' }, o)); assert.strictEqual(x.ok, false); assert.match(x.error, re); });
+  assert.strictEqual(m.rev(), 7);
+});
+test('historial_habitos: «toca» y la frecuencia coinciden con la app en todos los tipos', () => {
+  const e = EST(), ini = dia(-100);
+  e.habitos = [{ tipo: 'diaria' }, { tipo: 'dias', dias: [1, 3, 7] }, { tipo: 'cadaN', n: 3 }, { tipo: 'semana', veces: 3 }, { tipo: 'mes', veces: 1 }, { tipo: 'diames', dia: 31 }].map((frecuencia, i) => ({ id: 'h' + i, nombre: 'h' + i, inicio: ini, frecuencia, medida: null, archivado: false }));
+  const r = montar(e).ia({ accion: 'historial_habitos', desde: dia(-105) });
+  r.habitos.forEach((h, i) => { assert.strictEqual(h.frecuencia, G.textoFrecuencia(e.habitos[i].frecuencia)); assert.strictEqual(h.marcas.length, 106); h.marcas.forEach((x) => assert.strictEqual(x.toca !== false, G.tocaDia(e.habitos[i], x.fecha), h.nombre + ' ' + x.fecha)); });
+});
+test('crear_habito: igual que uno de la app, llega a los aparatos y no duplica', () => {
+  const e = EST(); e.habitos.push({ id: 'ha-3', nombre: 'Andar', medida: null, archivado: true });
+  const m = montar(e); let r = m.ia({ accion: 'crear_habito', nombre: ' Beber  agua ', meta: '2,5 L al día' });
+  assert.strictEqual(r.ok, true); assert.deepStrictEqual([r.nombre, r.meta, r.inicio, r.rev], ['Beber agua', '2.5 L', hoy, 8]);
+  const h = m.est().habitos.find((x) => x.id === r.id), v = G.validarHabito(h); assert.strictEqual(v.ok, true); Object.keys(v.habito).forEach((k) => assert.deepStrictEqual(h[k], v.habito[k], k));
+  assert.strictEqual(G.statsHabito(h, [], hoy).total, 0); assert.strictEqual(h.orden, 3);
+  const f = S.fusionar(e, m.est(), new Date().toISOString()); assert.strictEqual(f.estado.habitos.length, 4); assert.strictEqual(f.recibidos, 1);
+  [[{ nombre: 'béber AGUA' }, /Ya existe/], [{ nombre: 'andar' }, /archivado/], [{}, /Falta el nombre/], [{ nombre: 'x', meta: 'mucho' }, /meta/], [{ nombre: 'x', meta: '3 veces por semana' }, /app/], [{ nombre: 'x', meta: 0 }, /meta/], [{ nombre: 'x'.repeat(81) }, /80/]].forEach(([o, re]) => { r = m.ia(Object.assign({ accion: 'crear_habito' }, o)); assert.strictEqual(r.ok, false); assert.match(r.error, re); });
+  assert.strictEqual(m.rev(), 8); assert.strictEqual(m.est().habitos.length, 4);
+  assert.strictEqual(m.ia({ accion: 'crear_habito', nombre: 'Estirar' }).meta, null);
+});
+test('completadas: hoy por defecto, por el día en que se hicieron; cuadra con el Resumen de la app', () => {
+  const e = EST();
+  e.tareas.push(T('h1', { titulo: 'Uno', estado: 'hecha', hecha: hoy, fecha: dia(-3), hora: '09:00' }), T('h2', { estado: 'hecha', hecha: dia(-1) }), T('h3', { estado: 'hecha', hecha: hoy, enProyecto: true, proyecto: 'p' }));
+  const m = montar(e), r = m.ia({ accion: 'completadas' });
+  assert.deepStrictEqual(r.tareas[0], { id: 'h1', titulo: 'Uno', fecha: dia(-3), hora: '09:00', categoria: 'Casa', prioridad: 'Media', completada: hoy });
+  assert.strictEqual(r.total, G.hechasTodas(e.tareas, []).filter((x) => x.dia === hoy).length);
+  assert.deepStrictEqual(m.ia({ accion: 'completadas', desde: dia(-1) }).tareas.map((t) => t.id), ['h2', 'h1', 'h3']);
+  assert.deepStrictEqual(m.ia({ accion: 'completadas', hasta: dia(-1) }).tareas.map((t) => t.id), ['h2']);
+  assert.deepStrictEqual(m.ia({ accion: 'completadas', desde: dia(-9), hasta: dia(-8) }).tareas, []); assert.strictEqual(m.rev(), 7);
+});
+test('marcar: otro día, estado y cantidad; conserva la nota; lo que no cuadra no se guarda', () => {
+  const e = EST(); e.habitos[0].inicio = dia(-5); e.marcas = [{ habito: 'ha-1', fecha: dia(-1), estado: 'hecho', cantidad: null, nota: 'con lluvia', modificada: A }];
+  const m = montar(e), marca = (h, d) => m.est().marcas.find((x) => x.habito === h && x.fecha === d);
+  let r = m.ia({ accion: 'marcar', habito: 'ha-1', fecha: dia(-1), estado: 'No' }); assert.deepStrictEqual([r.ok, r.dia, r.estado], [true, dia(-1), 'no']);
+  assert.strictEqual(marca('ha-1', dia(-1)).nota, 'con lluvia'); assert.strictEqual(m.est().marcas.length, 1);
+  m.ia({ accion: 'marcar', habito: 'ha-1', dia: dia(-2) }); assert.strictEqual(marca('ha-1', dia(-2)).estado, 'hecho'); // «dia» sigue valiendo
+  m.ia({ accion: 'marcar', habito: 'Leer', fecha: dia(-1), cantidad: 25 }); assert.strictEqual(marca('ha-2', dia(-1)).estado, 'hecho');
+  r = m.ia({ accion: 'marcar', habito: 'Leer', cantidad: 5 }); assert.strictEqual(r.estado, 'parcial'); assert.strictEqual(G.marcaHecha(e.habitos[1], marca('ha-2', hoy)), false);
+  assert.strictEqual(m.ia({ accion: 'marcar', habito: 'Leer', estado: 'saltado' }).cantidad, null);
+  assert.match(m.ia({ accion: 'marcar', habito: 'ha-1', cantidad: 3 }).aviso, /sí o no/);
+  const rev = m.rev();
+  [[{ habito: 'ha-1', fecha: dia(1) }, /no ha llegado/], [{ habito: 'ha-1', fecha: dia(-6) }, /empieza/], [{ habito: 'ha-1', estado: 'regular' }, /hecho, no o saltado/], [{ habito: 'Leer', estado: 'no', cantidad: 5 }, /no va cantidad/], [{ habito: 'Leer', cantidad: 'x' }, /Falta la cantidad/]].forEach(([o, re]) => { r = m.ia(Object.assign({ accion: 'marcar' }, o)); assert.strictEqual(r.ok, false); assert.match(r.error, re); });
+  assert.strictEqual(m.rev(), rev);
+});

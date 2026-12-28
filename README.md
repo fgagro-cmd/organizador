@@ -126,12 +126,15 @@ Ajustes › «Restaurar desde fichero…» con una copia `organizador-AAAA-MM-DD
 
 ### Puerta para una IA (Muse, Claude…)
 - En `Codigo.gs`, `CLAVE_IA` es una clave solo para la IA: 16 letras y números o más, distinta de `CLAVE`. Sin ponerla, la puerta está cerrada.
-- Petición: POST a `…/exec?clave=CLAVE_IA` con un JSON `{"accion": …}`. Acciones: `probar`, `tareas`, `habitos`, `apuntar`, `cambiar`, `completar` y `marcar`.
+- Petición: POST a `…/exec?clave=CLAVE_IA` con un JSON `{"accion": …}`. Acciones: `probar`, `tareas`, `habitos`, `apuntar`, `cambiar`, `completar`, `marcar`, `historial_habitos`, `crear_habito` y `completadas`.
+  - `historial_habitos` y `completadas` admiten `desde` y `hasta` (AAAA-MM-DD). Sin fechas: últimos 7 días y hoy, respectivamente.
+  - `crear_habito`: `nombre` y `meta` opcional (`20 páginas`). Sale diario y empieza hoy; la frecuencia se cambia en la app.
+  - `marcar`: `habito` y, si se quiere, `fecha`, `estado` (hecho, no, saltado) y `cantidad`. Por debajo de la meta queda `parcial`, como en la app.
 - Comprueba los datos y, si algo no está claro, no guarda y dice qué falta. No puede borrar, ni bajar o subir la copia, ni leer tus otras apps.
 - Para cortarle el paso: cambia `CLAVE_IA` y publica una nueva versión. Tus aparatos no se enteran.
 
 Cuando cambie `Codigo.gs`:
-1. Pega el nuevo código conservando tu línea `CLAVE` y tus `HOJAS`.
+1. Pega el nuevo código conservando tus líneas `CLAVE` y `CLAVE_IA` y tus `HOJAS`.
 2. Implementar → Gestionar implementaciones → lápiz ✏ → Versión: **Nueva versión** → Implementar.
 
 La dirección no cambia.
