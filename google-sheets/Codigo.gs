@@ -30,7 +30,8 @@
  *    y «cada N días» llevan aviso diario (o cada N días). Al quitar el aviso o archivar el hábito, se borra.
  *
  * 5) Puerta para una IA (Muse, Claude…), con su propia clave CLAVE_IA (22/12/2026):
- *    solo puede ver tus tareas propias pendientes y tus hábitos, apuntar, cambiar y completar tareas y marcar hábitos.
+ *    solo puede ver tus tareas propias (pendientes y completadas) y tus hábitos con su historial,
+ *    apuntar, cambiar y completar tareas, crear hábitos y marcarlos (28/12/2026: historial_habitos, crear_habito y completadas).
  *    No puede borrar, ni bajar o subir la copia, ni ver las hojas de tus otras apps.
  *    La clave va en la dirección (…/exec?clave=…) porque un script de Google no puede leer cabeceras.
  *    Para cortarle el paso: cambia CLAVE_IA y publica una nueva versión. Tus aparatos no se enteran.
@@ -386,10 +387,11 @@ function puertaIA(dir, cuerpo) {
   if (!iaAbierta()) return { ok: false, error: 'La puerta para la IA está cerrada: falta poner CLAVE_IA en el script (16 letras y números o más, distinta de CLAVE)' };
   if ((dir.clave !== undefined ? dir.clave : cuerpo.clave) !== CLAVE_IA) return { ok: false, error: 'clave' };
   const req = Object.assign({}, dir, cuerpo && typeof cuerpo === 'object' ? cuerpo : {});
-  const acciones = { probar: iaProbar, tareas: iaTareas, habitos: iaHabitos, apuntar: iaApuntar, cambiar: iaCambiar, completar: iaCompletar, marcar: iaMarcar };
-  const accion = String(req.accion || '');
+  const acciones = { probar: iaProbar, tareas: iaTareas, habitos: iaHabitos, apuntar: iaApuntar, cambiar: iaCambiar, completar: iaCompletar, marcar: iaMarcar,
+    historial_habitos: iaHistorial, crear_habito: iaCrearHabito, completadas: iaCompletadas };
+  const accion = iaLlano(req.accion).replace(/\s+/g, '_'); // «historial hábitos» vale igual que «historial_habitos»
   const hacer = Object.prototype.hasOwnProperty.call(acciones, accion) ? acciones[accion] : null; // solo las de la lista
-  if (!hacer) return { ok: false, error: 'Acción desconocida. Puedes usar: probar, tareas, habitos, apuntar, cambiar, completar, marcar' };
+  if (!hacer) return { ok: false, error: 'Acción desconocida. Puedes usar: probar, tareas, habitos, apuntar, cambiar, completar, marcar, historial_habitos, crear_habito, completadas' };
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
@@ -540,19 +542,120 @@ function iaHabitos(est) {
   }) };
 }
 
-/** Marca un hábito como hecho (por id o nombre). Si se mide, hace falta la cantidad. */
+/** Marca un hábito (por id o nombre). Opcional: fecha (hoy), estado hecho/no/saltado (hecho) y cantidad (obligatoria si se mide y está hecho). */
 function iaMarcar(est, req, rev) {
   const n = iaLlano(req.habito);
   const xs = (est.habitos || []).filter(function (h) { return h && !h.archivado && (h.id === req.habito || iaLlano(h.nombre) === n); });
   if (xs.length !== 1) throw iaError((xs.length ? 'Hay varios hábitos con ese nombre: usa el id. ' : 'No encuentro ese hábito. ') + 'Hay: ' + (est.habitos || []).filter(function (h) { return !h.archivado; }).map(function (h) { return h.nombre; }).join(', '));
-  const h = xs[0], dia = iaFecha(req.dia, 'fecha «dia»') || iaHoy();
+  const h = xs[0], dia = iaFecha(req.fecha, 'fecha') || iaFecha(req.dia, 'fecha «dia»') || iaHoy();
   if (dia > iaHoy()) throw iaError('No se puede marcar un día que no ha llegado');
-  let cantidad = null;
-  if (h.medida) {
-    cantidad = Number(String(req.cantidad === undefined || req.cantidad === null ? '' : req.cantidad).replace(',', '.') || NaN);
-    if (!(cantidad > 0)) throw iaError('Falta la cantidad (' + h.medida.unidad + ')');
+  if (h.inicio && dia < h.inicio) throw iaError('El hábito «' + h.nombre + '» empieza el ' + h.inicio + ': no se puede marcar un día anterior');
+  let estado = iaLlano(req.estado) || 'hecho';
+  if (['hecho', 'no', 'saltado'].indexOf(estado) < 0) throw iaError('Estado no válido: hecho, no o saltado');
+  const escrita = req.cantidad === undefined || req.cantidad === null ? '' : String(req.cantidad).replace(',', '.').trim();
+  let cantidad = null, aviso = null;
+  if (h.medida && estado === 'hecho') {
+    cantidad = Number(escrita || NaN);
+    if (!(cantidad > 0 && isFinite(cantidad))) throw iaError('Falta la cantidad (' + h.medida.unidad + ')');
+    if (cantidad < h.medida.meta) { estado = 'parcial'; aviso = 'No llega a la meta (' + h.medida.meta + ' ' + h.medida.unidad + '): queda como parcial, igual que en la app'; }
+  } else if (escrita && Number(escrita) !== 0) {
+    if (h.medida) throw iaError('Con «' + estado + '» no va cantidad. Si hiciste una parte, usa estado «hecho» con la cantidad');
+    aviso = 'Este hábito es de sí o no: la cantidad no se guarda';
   }
+  const previa = (est.marcas || []).filter(function (x) { return x.habito === h.id && x.fecha === dia; })[0];
   est.marcas = (est.marcas || []).filter(function (x) { return !(x.habito === h.id && x.fecha === dia); });
-  est.marcas.push({ habito: h.id, fecha: dia, estado: 'hecho', cantidad: cantidad, nota: '', modificada: new Date().toISOString() });
-  return { ok: true, mensaje: 'Marcado', rev: iaGuardar(est, rev), habito: h.nombre, dia: dia, cantidad: cantidad };
+  est.marcas.push({ habito: h.id, fecha: dia, estado: estado, cantidad: cantidad, nota: (previa && previa.nota) || '', modificada: new Date().toISOString() });
+  const out = { ok: true, mensaje: 'Marcado', rev: iaGuardar(est, rev), habito: h.nombre, dia: dia, estado: estado, cantidad: cantidad };
+  if (aviso) out.aviso = aviso;
+  return out;
+}
+
+/* Días en 'AAAA-MM-DD', sin horas ni cambios de hora por medio */
+function iaSumar(dia, n) { return new Date(Date.parse(dia + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
+
+/** Rango desde-hasta, sin pasar de hoy. Si solo viene uno, el otro sale de «dias» (cuántos días se miran por defecto). */
+function iaRango(req, dias) {
+  const hoy = iaHoy();
+  let desde = iaFecha(req.desde, 'fecha «desde»'), hasta = iaFecha(req.hasta, 'fecha «hasta»');
+  if (desde && desde > hoy) throw iaError('La fecha «desde» no ha llegado. Hoy es ' + hoy);
+  if (!hasta || hasta > hoy) hasta = hoy;
+  if (!desde) desde = iaSumar(hasta, 1 - dias);
+  if (desde > hasta) throw iaError('La fecha «desde» es posterior a «hasta»');
+  if (iaSumar(desde, 366) <= hasta) throw iaError('Como mucho un año de una vez: acorta las fechas');
+  return { desde: desde, hasta: hasta };
+}
+
+/** ¿Tocaba el hábito ese día? Igual que tocaDia en la app (seguimiento.js). */
+function iaToca(h, dia) {
+  if (h.inicio && dia < h.inicio) return false;
+  const f = h.frecuencia || {}, d = new Date(dia + 'T00:00:00Z');
+  if (f.tipo === 'dias') return (f.dias || []).indexOf(d.getUTCDay() || 7) > -1;
+  if (f.tipo === 'cadaN') return Math.round((d - Date.parse(h.inicio + 'T00:00:00Z')) / 864e5) % f.n === 0;
+  if (f.tipo === 'diames') return d.getUTCDate() === Math.min(f.dia, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate());
+  return true;
+}
+function iaFrecuencia(f) {
+  f = f || {};
+  if (f.tipo === 'dias') return (f.dias || []).map(function (d) { return ['L', 'M', 'X', 'J', 'V', 'S', 'D'][d - 1]; }).join(' ');
+  if (f.tipo === 'cadaN') return 'cada ' + f.n + ' días';
+  if (f.tipo === 'semana') return f.veces + (f.veces === 1 ? ' vez' : ' veces') + ' por semana';
+  if (f.tipo === 'mes') return f.veces + (f.veces === 1 ? ' vez' : ' veces') + ' al mes';
+  if (f.tipo === 'diames') return 'el día ' + f.dia + ' de cada mes';
+  return 'cada día';
+}
+
+/** Marcas de cada hábito, día a día; sin fechas, los últimos 7 días. Los días sin apuntar salen «sin marcar»; toca: false = ese día no tocaba. */
+function iaHistorial(est, req) {
+  const r = iaRango(req, 7), marcas = {};
+  (est.marcas || []).forEach(function (m) { if (m && m.fecha >= r.desde && m.fecha <= r.hasta) marcas[m.habito + '|' + m.fecha] = m; });
+  return { ok: true, hoy: iaHoy(), desde: r.desde, hasta: r.hasta, habitos: (est.habitos || []).filter(function (h) { return h && !h.archivado; }).map(function (h) {
+    const dias = [];
+    for (let d = r.desde; d <= r.hasta; d = iaSumar(d, 1)) {
+      const m = marcas[h.id + '|' + d], x = { fecha: d, estado: m ? m.estado : 'sin marcar' };
+      if (m && m.cantidad !== null && m.cantidad !== undefined) x.cantidad = m.cantidad;
+      if (!iaToca(h, d)) x.toca = false;
+      dias.push(x);
+    }
+    return { id: h.id, nombre: h.nombre, meta: h.medida ? h.medida.meta + ' ' + h.medida.unidad : null, frecuencia: iaFrecuencia(h.frecuencia), marcas: dias };
+  }) };
+}
+
+/** Meta de un hábito: 20, «20 páginas» o vacía (hábito de sí o no). */
+function iaMeta(v) {
+  if (v === null || v === undefined || String(v).trim() === '' || v === 'null') return null;
+  const m = /^(\d+(?:[.,]\d+)?)\s*(.*)$/.exec(String(v).replace(/\s+/g, ' ').trim());
+  const meta = m ? Math.round(Number(m[1].replace(',', '.')) * 100) / 100 : 0;
+  if (!(meta > 0)) throw iaError('No entiendo la meta «' + v + '». Usa un número y su unidad, por ejemplo «20 páginas»');
+  const unidad = m[2].replace(/ ?(al d[ií]a|por d[ií]a|cada d[ií]a|diari[oa]s?)$/i, '');
+  if (/^(vez|veces|d[ií]as?)\b|semana|\bmes\b/i.test(unidad)) throw iaError('La meta es la cantidad de cada día («20 páginas»). Cuántas veces por semana o al mes se pone en la app: crea el hábito sin meta y cámbialo allí');
+  if (unidad.length > 12) throw iaError('La unidad «' + unidad + '» pasa de 12 letras: acórtala');
+  return { meta: meta, unidad: unidad };
+}
+
+/** Crea un hábito diario que empieza hoy. Obligatorio: nombre. Opcional: meta. No duplica nombres (sin mirar tildes ni mayúsculas). */
+function iaCrearHabito(est, req, rev) {
+  const nombre = String(req.nombre === null || req.nombre === undefined ? '' : req.nombre).replace(/\s+/g, ' ').trim();
+  if (!nombre) throw iaError('Falta el nombre del hábito');
+  if (nombre.length > 80) throw iaError('El nombre pasa de 80 caracteres: acórtalo');
+  const medida = iaMeta(req.meta), habitos = est.habitos || [];
+  const igual = habitos.filter(function (h) { return h && iaLlano(h.nombre).replace(/\s+/g, ' ') === iaLlano(nombre); })[0];
+  if (igual) throw iaError('Ya existe un hábito con ese nombre: «' + igual.nombre + '»' + (igual.archivado ? '. Está archivado: reactívalo en la app' : '') + '. No se ha duplicado');
+  const ahora = new Date().toISOString(), cats = est.categorias || [];
+  const h = {
+    id: 'ha-ia-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), archivado: false,
+    orden: habitos.reduce(function (n, x) { return Math.max(n, (Number(x && x.orden) || 0) + 1); }, habitos.length), inicio: iaHoy(), creado: ahora, modificado: ahora,
+    nombre: nombre, icono: '✅', categoria: cats.length && !cats.some(function (c) { return c.id === 'personal'; }) ? cats[0].id : 'personal', frecuencia: { tipo: 'diaria' }, medida: medida, aviso: null,
+  };
+  est.habitos = habitos.concat([h]);
+  return { ok: true, mensaje: 'Creado', rev: iaGuardar(est, rev), id: h.id, nombre: h.nombre, meta: medida ? (medida.meta + ' ' + medida.unidad).trim() : null, frecuencia: iaFrecuencia(h.frecuencia), inicio: h.inicio };
+}
+
+/** Tareas propias completadas, por el día en que se hicieron; sin fechas, las de hoy. Incluye las tachadas dentro de un proyecto, como el Resumen de la app. */
+function iaCompletadas(est, req) {
+  const r = iaRango(req, 1);
+  const xs = est.tareas.filter(function (t) { return t && t.id && !t.org && t.estado === 'hecha' && t.hecha && t.hecha >= r.desde && t.hecha <= r.hasta; });
+  xs.sort(function (a, b) { return a.hecha < b.hecha ? -1 : a.hecha > b.hecha ? 1 : 0; });
+  return { ok: true, hoy: iaHoy(), desde: r.desde, hasta: r.hasta, total: xs.length, tareas: xs.map(function (t) {
+    return { id: t.id, titulo: t.titulo, fecha: t.fecha || null, hora: t.hora || null, categoria: iaCategoria(est, t.categoria).nombre, prioridad: t.prioridad, completada: t.hecha };
+  }) };
 }
