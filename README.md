@@ -2,7 +2,7 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.7.2.
+Versión 0.7.3.
 
 ## Qué hace ya
 - **Apuntes de una IA** (0.7.2): si Muse, Claude u otra IA escribe en la copia común, la app revisa cada tarea antes de guardarla (`revisar.js`).
@@ -12,9 +12,9 @@ Versión 0.7.2.
   - Lo que se apunte desde fuera pone al día las pestañas y Calendar al abrir la app.
   - Si la copia de la hoja queda ilegible, se rehace con lo del aparato.
 - **Notas** (0.7.0, quinta pestaña): apuntes para tener en cuenta que no son tareas. No cuentan en el objetivo ni en el Resumen.
-  - Texto, categoría opcional y 📌 para fijarla arriba. Las demás, la más nueva primero. Filtro por categoría.
+  - Título opcional (0.7.3), texto, categoría opcional y 📌 para fijarla arriba. Basta con el título o con el texto. Las demás, la más nueva primero. Filtro por categoría.
   - Las fijadas salen arriba en Calendario › Semana como «Objetivos de la semana» (0.7.1): se pliegan, se tocan para abrirlas y «+ Añadir» crea otra ya fijada. No salen en semanas pasadas.
-  - «Pasar a tarea…» abre una tarea nueva con el apunte (la primera línea es la tarea y el resto, sus notas). Al guardarla, la nota se quita. Con «Deshacer».
+  - «Pasar a tarea…» abre una tarea nueva con el apunte: el título es la tarea y el texto, sus notas (sin título, la primera línea es la tarea y el resto, sus notas). Al guardarla, la nota se quita. Con «Deshacer».
   - Salen en el buscador y viajan entre aparatos con la copia común.
 - **Proyectos** (0.6.0, cuarta pestaña):
   - Un proyecto es una tarea grande sin fecha fija: nombre, objetivo, notas, fecha objetivo opcional, estado (activo, en pausa, terminado) y barra de avance.
@@ -116,6 +116,10 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 
 ### Paso a la 0.7.2 (apuntes de una IA)
 - No hace falta tocar el script ni la hoja. Actualiza todos los aparatos.
+
+### Paso a la 0.7.3 (título en las notas)
+- No hace falta tocar el script ni la hoja. Las notas que ya había siguen igual, sin título.
+- Actualiza todos los aparatos: uno con la 0.7.2 no enseña los títulos, aunque no los borra.
 
 ### Puerta para una IA (Muse, Claude…)
 - En `Codigo.gs`, `CLAVE_IA` es una clave solo para la IA: 16 letras y números o más, distinta de `CLAVE`. Sin ponerla, la puerta está cerrada.

@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.7.2';
+  const VERSION_APP = '0.7.3';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -1186,7 +1186,7 @@
   function filaNota(n) {
     const c = catNota(n);
     return '<li class="nota' + (c ? ' c-' + c.color : '') + (n.fijada ? ' fijada' : '') + '" data-nota="' + esc(n.id) + '">' +
-      '<button type="button" class="ntxt" data-nacc="abrir"><span class="ntexto">' + esc(n.texto) + '</span></button>' +
+      '<button type="button" class="ntxt" data-nacc="abrir">' + (n.titulo ? '<strong class="ntitulo">' + esc(n.titulo) + '</strong>' : '') + (n.texto ? '<span class="ntexto">' + esc(n.texto) + '</span>' : '') + '</button>' +
       '<button type="button" class="npin" data-nacc="fijar" aria-pressed="' + !!n.fijada + '" aria-label="' + (n.fijada ? 'Quitar de arriba' : 'Fijar arriba') + '">📌</button>' +
       '<div class="sub">' + (c ? '<span class="pill cat">' + esc(c.icono) + ' ' + esc(c.nombre) + '</span>' : '') + '<span>' + esc(diaNota(n)) + '</span></div></li>';
   }
@@ -1196,7 +1196,7 @@
     if (!fij.length) return '<button type="button" class="lejos obj-vacio" data-objnuevo="1">📌 + Objetivo de la semana</button>';
     const pleg = E.plegadas.objetivos;
     return '<section class="card objs" aria-label="Objetivos de la semana"><div class="objs-top"><button type="button" class="fold" data-objplegar="1" aria-expanded="' + !pleg + '">📌 Objetivos de la semana · ' + fij.length + (pleg ? ' ▸' : ' ▾') + '</button><button type="button" class="objs-mas" data-objnuevo="1" aria-label="Añadir objetivo">+ Añadir</button></div>' +
-      (pleg ? '' : '<ul>' + fij.map((n) => { const c = catNota(n); return '<li class="' + (c ? 'c-' + c.color : '') + '" data-nota="' + esc(n.id) + '"><button type="button" data-nacc="abrir"><span>' + esc(n.texto) + '</span></button></li>'; }).join('') + '</ul>') + '</section>';
+      (pleg ? '' : '<ul>' + fij.map((n) => { const c = catNota(n); return '<li class="' + (c ? 'c-' + c.color : '') + '" data-nota="' + esc(n.id) + '"><button type="button" data-nacc="abrir"><span>' + (n.titulo ? '<strong>' + esc(n.titulo) + '</strong>' + (n.texto ? '\n' : '') : '') + esc(n.texto) + '</span></button></li>'; }).join('') + '</ul>') + '</section>';
   }
   function pintarNotas() {
     const usadas = catsOrden().filter((c) => E.notas.some((n) => n.categoria === c.id));
@@ -1219,9 +1219,10 @@
   function abrirNota(id, fijada) {
     const n = id ? E.notas.find((x) => x.id === id) : null;
     if (id && !n) return;
-    const f = n ? Object.assign({}, n) : { texto: '', categoria: E.tab === 'notas' && E.notaCat ? E.notaCat : null, fijada: !!fijada };
+    const f = n ? Object.assign({}, n) : { titulo: '', texto: '', categoria: E.tab === 'notas' && E.notaCat ? E.notaCat : null, fijada: !!fijada };
     abrirHojaBase('<section class="sheet" role="dialog" aria-modal="true" aria-labelledby="noTit"><header><h2 id="noTit">' + (n ? 'Nota' : fijada ? 'Nuevo objetivo' : 'Nueva nota') + '</h2><button class="x" type="button" aria-label="Cerrar" data-cerrar>✕</button></header>' +
       '<form class="sheet-body" id="noForm" novalidate>' +
+      '<label class="fld"><span>Título (opcional)</span><input type="text" id="noTitulo" maxlength="' + MAX_TITULO_NOTA + '" autocomplete="off" enterkeyhint="next" value="' + esc(f.titulo || '') + '"></label>' +
       '<label class="fld" id="fldNo"><span>Apunte</span><textarea id="noTxt" rows="5" maxlength="' + MAX_NOTA + '" placeholder="Lo que tienes que tener en cuenta…">' + esc(f.texto) + '</textarea><div class="msg" id="noMsg" hidden></div></label>' +
       '<fieldset class="fld"><legend>Categoría (opcional)</legend><div class="chips wrap" id="noCat">' + catsOrden().filter((c) => !c.oculta || c.id === f.categoria).map((c) => '<button type="button" class="chip c-' + c.color + '" data-v="' + esc(c.id) + '" aria-pressed="' + (f.categoria === c.id) + '">' + esc(c.icono + ' ' + c.nombre) + '</button>').join('') + '</div></fieldset>' +
       '<div class="fld"><button type="button" class="chip" id="noFij" aria-pressed="' + f.fijada + '">📌 Fijar: arriba y en la semana</button></div>' +
@@ -1229,15 +1230,16 @@
       '<div class="actions' + (n ? ' two' : '') + '">' + (n ? '<button type="button" class="btn danger" id="noBorrar">Borrar</button>' : '') + '<button type="submit" class="btn primary" id="noGuardar">Guardar</button></div></form></section>');
     $('#noCat').onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { f.categoria = f.categoria === b.dataset.v ? null : b.dataset.v; elegir($('#noCat'), f.categoria); } }; // otro toque la quita
     $('#noFij').onclick = () => { f.fijada = !f.fijada; $('#noFij').setAttribute('aria-pressed', String(f.fijada)); };
-    $('#noTxt').oninput = () => { $('#fldNo').classList.remove('err'); $('#noMsg').hidden = true; };
+    $('#noTxt').oninput = $('#noTitulo').oninput = () => { $('#fldNo').classList.remove('err'); $('#noMsg').hidden = true; };
+    $('#noTitulo').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('#noTxt').focus(); } }; // Intro pasa al apunte, no guarda
     let guardando = false;
     /** Guarda lo escrito. Devuelve la nota, o null si no vale o no se pudo. */
     const guardar = async () => {
       if (guardando) return null;
-      f.texto = $('#noTxt').value;
+      f.titulo = $('#noTitulo').value; f.texto = $('#noTxt').value;
       const v = validarNota(f, E.cats);
       if (!v.ok) { $('#fldNo').classList.add('err'); const m = $('#noMsg'); m.textContent = v.error; m.hidden = false; $('#noTxt').focus(); return null; }
-      if (n && n.texto === v.nota.texto && (n.categoria || null) === v.nota.categoria && !!n.fijada === v.nota.fijada) return n;
+      if (n && (n.titulo || '') === v.nota.titulo && n.texto === v.nota.texto && (n.categoria || null) === v.nota.categoria && !!n.fijada === v.nota.fijada) return n;
       guardando = true;
       const nueva = Object.assign(n ? {} : { id: nuevoId('no'), creada: ahoraIso() }, n || {}, v.nota);
       try { await Datos.guardarNota(nueva); return nueva; }
@@ -1628,7 +1630,7 @@
         const txt = normal([t.titulo, t.notas, t.detalle, t.tipo, (t.subtareas || []).map((x) => x.texto).join(' '), catDe(t.categoria).nombre, pr ? pr.nombre : ''].join(' '));
         return palabras.every((p) => txt.indexOf(p) > -1);
       }).sort((a, b) => (a.estado === b.estado ? ordenTareas(a, b) : a.estado === 'hecha' ? 1 : -1));
-      const notas = ordenarNotas(E.notas.filter((n) => { const c = catNota(n); const txt = normal(n.texto + ' ' + (c ? c.nombre : '')); return palabras.every((p) => txt.indexOf(p) > -1); })).slice(0, 30);
+      const notas = ordenarNotas(E.notas.filter((n) => { const c = catNota(n); const txt = normal((n.titulo || '') + ' ' + n.texto + ' ' + (c ? c.nombre : '')); return palabras.every((p) => txt.indexOf(p) > -1); })).slice(0, 30);
       const hn = notas.length ? '<h2 class="day">Notas <span>' + notas.length + '</span></h2><ul class="list notas">' + notas.map(filaNota).join('') + '</ul>' : '';
       $('#buRes').innerHTML = res.length ? '<p class="hint">' + res.length + (res.length === 1 ? ' resultado' : ' resultados') + (res.length > 60 ? ' (se ven 60)' : '') + '</p><ul class="list">' + res.slice(0, 60).map((t) => filaTarea(t, hoy)).join('') + '</ul>' + hn : hn || '<div class="empty">Sin resultados.</div>';
     };

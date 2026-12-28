@@ -26,13 +26,23 @@ with sync_playwright() as p:
     # Las seis pestañas caben sin cortarse ni desbordar en 360 px
     assert pg.evaluate("document.documentElement.scrollWidth<=innerWidth && [...document.querySelectorAll('.tab')].every((t)=>t.scrollWidth<=t.clientWidth+1)")
     # Vacía: no deja
-    pg.click('#fab'); pg.click('#noGuardar'); expect(pg.locator('#noMsg')).to_have_text('Escribe el apunte'); pg.keyboard.press('Escape')
+    pg.click('#fab'); pg.click('#noGuardar'); expect(pg.locator('#noMsg')).to_have_text('Escribe el título o el apunte'); pg.keyboard.press('Escape')
     nota(pg, 'El agua de la comunidad no entra los jueves', 'fincas', True)
     nota(pg, 'Servalesa cierra del 24 al 6\nPedir antes lo de enero', 'ventas')
     nota(pg, 'Mirar <b>bien</b> los plazos & fechas')
     fila=lambda t: pg.locator('#view .nota', has_text=t)
     expect(pg.locator('#view .nota')).to_have_count(3); expect(pg.locator('#view .nota').first).to_contain_text('El agua'); expect(fila('<b>bien</b>')).to_have_count(1)
     expect(pg.locator('#top strong')).to_have_text('3'); pg.wait_for_timeout(2600); pg.screenshot(path=OUT+'/notas-movil.png')
+    # Título (0.7.3): añadirlo a una nota que no tenía, solo título, Intro pasa al apunte, buscar, semana y pasar a tarea
+    assert pg.locator('#view .ntitulo').count()==0
+    fila('El agua').locator('.ntxt').click(); pg.fill('#noTitulo','Riego <comunidad>'); pg.press('#noTitulo','Enter'); assert pg.evaluate("document.activeElement.id")=='noTxt'; pg.wait_for_timeout(200); pg.screenshot(path=OUT+'/nota-titulo-ficha.png'); pg.click('#noGuardar'); pg.wait_for_timeout(250)
+    expect(fila('El agua').locator('.ntitulo')).to_have_text('Riego <comunidad>'); expect(fila('El agua').locator('.ntexto')).to_contain_text('no entra los jueves')
+    pg.click('#fab'); pg.fill('#noTitulo','Solo título'); pg.click('#noGuardar'); pg.wait_for_timeout(250); expect(fila('Solo título').locator('.ntexto')).to_have_count(0)
+    pg.wait_for_timeout(2600); pg.screenshot(path=OUT+'/notas-titulo.png')
+    pg.click('#btnBuscar'); pg.fill('#buQ','comunidad riego'); expect(pg.locator('#buRes .nota')).to_have_count(1); pg.keyboard.press('Escape')
+    pg.click('[data-tab=calendario]'); pg.click('[data-vista=semana]'); pg.wait_for_timeout(200); expect(pg.locator('.objs li strong')).to_have_text('Riego <comunidad>'); pg.screenshot(path=OUT+'/semana-titulo.png'); pg.click('[data-tab=notas]')
+    fila('El agua').locator('.ntxt').click(); pg.click('#noTarea'); pg.wait_for_timeout(250); expect(pg.locator('#fTit')).to_have_value('Riego <comunidad>'); expect(pg.locator('#fNotas')).to_have_value('El agua de la comunidad no entra los jueves'); pg.keyboard.press('Escape')
+    fila('Solo título').locator('.ntxt').click(); pg.click('#noBorrar'); pg.click('#noBorrar'); pg.wait_for_timeout(250); expect(pg.locator('#view .nota')).to_have_count(3)
     # Filtro y fijar
     pg.click('[data-nfiltro=ventas]'); expect(pg.locator('#view .nota')).to_have_count(1); pg.click('[data-nfiltro=""]')
     fila('plazos').locator('.npin').click(); pg.wait_for_timeout(150); expect(pg.locator('#view .nota').first).to_contain_text('plazos'); fila('plazos').locator('.npin').click(); pg.wait_for_timeout(150)
@@ -54,7 +64,7 @@ with sync_playwright() as p:
     # Recargar las conserva
     pg.reload(); pg.wait_for_timeout(400); pg.click('[data-tab=notas]'); expect(pg.locator('#view .nota')).to_have_count(2)
     # Otro aparato las recibe; borrar allí llega al móvil
-    conectar(pg); assert len(hoja.estado()['notas'])==2
+    conectar(pg); assert len(hoja.estado()['notas'])==2; assert 'Riego <comunidad>' in [n.get('titulo') for n in hoja.estado()['notas']]
     cp, pc = aparato(b, 1440, 900); conectar(pc); pc.keyboard.press('5'); expect(pc.locator('#view .nota')).to_have_count(2)
     pc.keyboard.press('n'); pc.keyboard.type('Desde el PC'); pc.click('#noGuardar'); pc.wait_for_timeout(250)
     pc.locator('#view .nota', has_text='plazos').locator('.ntxt').click(); pc.click('#noBorrar'); pc.click('#noBorrar'); pc.wait_for_timeout(300); pc.screenshot(path=OUT+'/notas-pc.png'); juntar(pc)

@@ -1,5 +1,5 @@
 /* Organizador · service worker: abre sin conexión. Sube VERSION en cada cambio. */
-const VERSION = 'v0.7.2';
+const VERSION = 'v0.7.3';
 const CACHE = 'organizador-' + VERSION;
 const FICHEROS = ['./', 'index.html', 'tokens.css', 'components.css', 'logic.js', 'seguimiento.js', 'sync.js', 'revisar.js', 'proyectos.js', 'notas.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 // «reload»: siempre del servidor; si no, el navegador puede colar un fichero de la versión anterior (0.7.0)

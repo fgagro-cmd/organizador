@@ -7,8 +7,16 @@ const CATS = [{ id: 'fincas' }, { id: 'personal' }];
 test('validar: no vacía, tope, categoría opcional', () => {
   assert.strictEqual(N.validarNota({ texto: '  \n ' }, CATS).ok, false);
   assert.strictEqual(N.validarNota({ texto: 'x'.repeat(N.MAX_NOTA + 1) }, CATS).ok, false);
-  assert.deepStrictEqual(N.validarNota({ texto: ' a\r\nb ', categoria: 'fincas', fijada: 1 }, CATS).nota, { texto: 'a\nb', categoria: 'fincas', fijada: true });
+  assert.deepStrictEqual(N.validarNota({ texto: ' a\r\nb ', categoria: 'fincas', fijada: 1 }, CATS).nota, { titulo: '', texto: 'a\nb', categoria: 'fincas', fijada: true });
   assert.strictEqual(N.validarNota({ texto: 'a', categoria: 'borrada' }, CATS).nota.categoria, null);
+});
+
+test('título: opcional, basta con él, en una línea y con tope; al pasar a tarea es la tarea', () => {
+  assert.deepStrictEqual(N.validarNota({ titulo: '  Corte \n de agua ', texto: '' }, CATS).nota, { titulo: 'Corte de agua', texto: '', categoria: null, fijada: false });
+  assert.strictEqual(N.validarNota({ titulo: ' ', texto: ' ' }, CATS).ok, false);
+  assert.strictEqual(N.validarNota({ titulo: 'x'.repeat(N.MAX_TITULO_NOTA + 1), texto: 'a' }, CATS).ok, false);
+  assert.ok(N.MAX_TITULO_NOTA <= N.TITULO_TAREA);
+  assert.deepStrictEqual(N.tareaDeNota({ titulo: 'Corte de agua', texto: 'lunes\nmartes', categoria: 'fincas' }), { titulo: 'Corte de agua', notas: 'lunes\nmartes', categoria: 'fincas' });
 });
 
 test('orden: fijadas primero y la más nueva arriba, sin cambiar la lista original', () => {

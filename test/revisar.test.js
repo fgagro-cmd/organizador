@@ -52,3 +52,13 @@ test('firma: igual tras guardar y leer; cambia si alguien toca la copia', () => 
   const est = { tareas: [BIEN], categorias: CATEGORIAS, borrados: {} }, f = R.firmaCopia(est), c = JSON.parse(JSON.stringify(Object.assign({ firma: f }, est)));
   assert.strictEqual(R.firmaCopia(c), f); c.tareas.push(Object.assign({}, BIEN, { id: 'ta-2' })); assert.notStrictEqual(R.firmaCopia(c), f);
 });
+
+test('notas con título (0.7.3): las de antes no se tocan; solo título se queda de título', () => {
+  const { revisarCopia } = require('../revisar.js');
+  const est = (n) => ({ tareas: [], categorias: [], notas: [n] });
+  const vieja = { id: 'no-1', texto: 'Hola', categoria: null, fijada: false, creada: A, modificada: A };
+  for (const n of [vieja, Object.assign({ titulo: 'T' }, vieja)]) { const r = revisarCopia(est(n), A); assert.strictEqual(r.arreglos, 0); assert.strictEqual(r.estado.notas[0], n); }
+  let r = revisarCopia(est({ id: 'no-2', titulo: 'Solo título', creada: A, modificada: A }), A).estado.notas[0];
+  assert.strictEqual(r.titulo, 'Solo título'); assert.strictEqual(r.texto, '');
+  r = revisarCopia(est(Object.assign({}, vieja, { titulo: 25 })), A).estado.notas[0]; assert.strictEqual(r.titulo, '25'); assert.strictEqual(r.texto, 'Hola');
+});

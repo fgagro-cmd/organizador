@@ -157,10 +157,11 @@ function revisarCopia(est, catsAqui, ahora) {
   if (Array.isArray(est.notas)) out.notas = est.notas.map((n, i) => {
     if (typeof n === 'string' && n.trim()) n = { texto: n };
     if (!n || typeof n !== 'object') return n;
-    if (n.id && typeof n.texto === 'string' && leerSello(n.modificada, ahora) === n.modificada && leerSello(n.creada, ahora) === n.creada) return n;
+    if (n.id && typeof n.texto === 'string' && (n.titulo === undefined || typeof n.titulo === 'string') && leerSello(n.modificada, ahora) === n.modificada && leerSello(n.creada, ahora) === n.creada) return n;
     arreglos++;
     const mod = leerSello(n.modificada, ahora) || leerSello(n.creada, ahora) || ahora;
-    return Object.assign({ categoria: null, fijada: false }, n, { id: n.id || 'no-' + firmaDe(JSON.stringify(n) + i), texto: typeof n.texto === 'string' ? n.texto : String(n.titulo || n.nota || ''), modificada: mod, creada: leerSello(n.creada, ahora) || mod });
+    // Desde la 0.7.3 las notas tienen título: si solo viene el título, se queda de título
+    return Object.assign({ categoria: null, fijada: false }, n, { titulo: n.titulo == null ? '' : String(n.titulo), id: n.id || 'no-' + firmaDe(JSON.stringify(n) + i), texto: typeof n.texto === 'string' ? n.texto : String(n.texto || n.nota || ''), modificada: mod, creada: leerSello(n.creada, ahora) || mod });
   });
   if (est.borrados && typeof est.borrados === 'object') {
     out.borrados = {};
