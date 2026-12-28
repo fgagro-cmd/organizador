@@ -97,4 +97,24 @@ function fusionar(local, remoto, hoyIsoLargo) {
   return { estado, recibidos, subir: huella(estado) !== huella(Object.assign({}, R, { borrados: br })) };
 }
 
-if (typeof module !== 'undefined') module.exports = { SYNC_VERSION, aplanar, reconstruir, huella, virgen, fusionar, selloDe };
+/**
+ * Restaurar una copia guardada (0.7.4): lo de la copia manda aquí y en los demás aparatos.
+ * Lo que cambia lleva la hora de ahora, y lo que no está en la copia queda como borrado ahora. Lo que ya era igual no se toca.
+ */
+function adoptar(local, copia, ahora) {
+  const L = local || {}, ml = aplanar(L), mc = aplanar(copia), borrados = Object.assign({}, (copia && copia.borrados) || {}, L.borrados || {});
+  const contenido = (v) => { const x = Object.assign({}, v); delete x.modificada; delete x.modificado; delete x.mod; return JSON.stringify(Object.keys(x).sort().map((k) => [k, x[k]])); };
+  const out = {};
+  // Una copia anterior a las notas (0.7.0) no las trae: las de aquí se quedan
+  Object.keys(ml).forEach((k) => { if (mc[k]) return; if ((k[0] === 'n' && !(copia && copia.notas)) || k[0] === 'o') out[k] = ml[k]; else borrados[k] = ahora; });
+  Object.keys(mc).forEach((k) => {
+    const c = mc[k], l = ml[k];
+    if (l && contenido(l.valor) === contenido(c.valor)) { out[k] = l; return; }
+    const valor = Object.assign({}, c.valor); valor[c.tipo === 'h' ? 'modificado' : 'modificada'] = ahora;
+    out[k] = { tipo: c.tipo, sello: ahora, valor };
+    delete borrados[k];
+  });
+  return reconstruir(out, borrados);
+}
+
+if (typeof module !== 'undefined') module.exports = { SYNC_VERSION, aplanar, reconstruir, huella, virgen, fusionar, adoptar, selloDe };

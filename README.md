@@ -2,7 +2,7 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.7.3.
+Versión 0.7.4.
 
 ## Qué hace ya
 - **Apuntes de una IA** (0.7.2): si Muse, Claude u otra IA escribe en la copia común, la app revisa cada tarea antes de guardarla (`revisar.js`).
@@ -116,6 +116,9 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 
 ### Paso a la 0.7.2 (apuntes de una IA)
 - No hace falta tocar el script ni la hoja. Actualiza todos los aparatos.
+
+### Paso a la 0.7.4 (restaurar desde fichero)
+Ajustes › «Restaurar desde fichero…» con una copia `organizador-AAAA-MM-DD.json`. Lo de la copia manda en todos los aparatos: lo que cambia lleva la hora de ahora y lo que no está en la copia queda borrado. No cambian los datos guardados ni el script.
 
 ### Paso a la 0.7.3 (título en las notas)
 - No hace falta tocar el script ni la hoja. Las notas que ya había siguen igual, sin título.

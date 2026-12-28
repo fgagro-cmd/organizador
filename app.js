@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.7.3';
+  const VERSION_APP = '0.7.4';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -1571,6 +1571,8 @@
         '<div class="actions two"><button type="button" class="btn" id="ajLeer">Leer Organización</button><button type="button" class="btn" id="ajCopiar">Juntar ahora</button></div>' +
         '<div class="sep"></div><h3>Volver a la copia de la hoja</h3><p class="hint">Descarta lo de este aparato que no esté en la hoja y se queda con la copia común. Úsalo solo si algo se ha liado en este aparato.</p>' +
         '<div class="actions"><button type="button" class="btn danger" id="ajRestaurar">Volver a la copia de la hoja…</button></div>' : '') +
+      '<div class="sep"></div><h3>Restaurar desde fichero</h3><p class="hint">Vuelve a un día anterior con una copia de Drive › Apps › Copia de seguridad (organizador-….json). Cambia todos tus datos por los de la copia, también en tus otros aparatos.</p>' +
+      '<div class="actions"><button type="button" class="btn" id="ajFichero">Restaurar desde fichero…</button></div><input type="file" id="ajFich" accept="application/json,.json" hidden>' +
       '<div class="sep"></div><p class="small">Teclado: <b>N</b> nueva tarea · <b>H</b> nuevo hábito · <b>/</b> buscar · <b>1-6</b> pestañas · <b>Esc</b> cerrar</p><p class="small">Organizador ' + VERSION_APP + '</p></div></section>');
     const msg = (t, err) => { const m = $('#ajMsg'); m.textContent = t; m.classList.toggle('warn', !!err); };
     $('#ajProbar').onclick = async () => {
@@ -1593,6 +1595,40 @@
       E.org = { pendientes: [], hechas: [], fuentes: {}, leida: null, leyendo: false, error: '' };
       await Datos.fijarAjuste('conexion', null); await Datos.fijarAjuste('organizacion', null);
       cerrarHoja(); pintar(); toast('Desconectado. Tus tareas siguen en el móvil.');
+    };
+    let copiaFich = null; // la copia elegida, a la espera del segundo toque
+    const bf = $('#ajFichero');
+    const soltar = () => { copiaFich = null; bf.disabled = false; bf.classList.remove('danger', 'armed'); bf.textContent = 'Restaurar desde fichero…'; };
+    $('#ajFich').onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = '';
+      if (!f) return;
+      try {
+        let est = null;
+        try { est = JSON.parse(await f.text()); } catch (_) { throw new Error('el fichero no se puede leer'); }
+        if (!est || est.app !== 'organizador' || !Array.isArray(est.tareas) || !Array.isArray(est.categorias)) throw new Error('no es una copia del Organizador');
+        copiaFich = est;
+        const n = (l, uno, varios) => (l || []).length + ' ' + ((l || []).length === 1 ? uno : varios);
+        bf.classList.add('danger', 'armed');
+        bf.textContent = 'Toca otra vez para restaurar: ' + n(est.tareas, 'tarea', 'tareas') + ', ' + n(est.habitos, 'hábito', 'hábitos') + ', ' + n(est.proyectos, 'proyecto', 'proyectos') + ' y ' + n(est.notas, 'nota', 'notas') + (est.guardado ? ' (copia del ' + String(est.guardado).slice(0, 10).split('-').reverse().join('/') + ')' : '');
+      } catch (err) { soltar(); toast('No se pudo: ' + err.message); }
+    };
+    bf.onclick = async () => {
+      if (!copiaFich) { $('#ajFich').click(); return; }
+      const est = copiaFich;
+      bf.disabled = true; bf.textContent = 'Restaurando…';
+      try {
+        if (E.con.url) {
+          // Primero se junta, para que la copia mande también sobre lo último de los otros aparatos
+          for (let i = 0; i < 60 && E.con.enviando; i++) await new Promise((ok) => setTimeout(ok, 500));
+          await juntar();
+          if (E.con.error || !navigator.onLine) throw new Error('hace falta conexión con la hoja' + (E.con.error ? ' (' + E.con.error + ')' : ''));
+        }
+        const ahora = ahoraIso();
+        await aplicarEstado(adoptar(estadoLocal(), revisarCopia(est, E.cats, ahora).estado, ahora));
+        marcarCambio();
+        cerrarHoja(); pintar();
+        toast('Copia restaurada: ' + est.tareas.length + (est.tareas.length === 1 ? ' tarea' : ' tareas'));
+      } catch (err) { soltar(); toast('No se pudo: ' + err.message); }
     };
     if (E.con.url) {
       $('#ajLeer').onclick = async () => { cerrarHoja(); await leerOrganizacion(true); };
