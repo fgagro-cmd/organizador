@@ -2,7 +2,7 @@
    Lógica pura en logic.js (probada en Node). */
 'use strict';
 (function () {
-  const VERSION_APP = '0.7.4';
+  const VERSION_APP = '0.7.5';
 
   /* ---------- Datos: IndexedDB ---------- */
   let dbp = null;
@@ -186,7 +186,7 @@
         '<div class="total sub-total"><span>' + porHacer + (porHacer === 1 ? ' tarea' : ' tareas') + ' por hacer · ' + sacadas + (sacadas === 1 ? ' sacada' : ' sacadas') + ' a Tareas esta semana</span></div>';
     } else if (E.tab === 'habitos') {
       const act = habsActivos().filter((x) => enHoy(x, E.marcas, hoy) || marcaDe(x.id, hoy));
-      const hechos = act.filter((x) => { const t = x.frecuencia.tipo; if (t === 'semana' || t === 'mes') { const st = statsHabito(x, E.marcas, hoy); return st.actual && st.actual.cumplido; } return marcaHecha(x, marcaDe(x.id, hoy)) || (marcaDe(x.id, hoy) || {}).estado === 'saltado'; }).length;
+      const hechos = act.filter((x) => habitoListo(x, hoy)).length;
       const sem = cumplimientoHabitos(E.habs, E.marcas, lunesDe(hoy), domingoDe(hoy), hoy);
       const rm = rangoPeriodo('mes', hoy);
       const mes = cumplimientoHabitos(E.habs, E.marcas, rm.desde, rm.hasta, hoy);
@@ -256,6 +256,9 @@
   // Dos columnas: PC/tablet ancha y también el móvil en horizontal
   const MQ_ANCHO = window.matchMedia('(min-width: 1024px), (orientation: landscape) and (min-width: 600px) and (max-height: 540px)');
   const ancho = () => MQ_ANCHO.matches;
+  // Móvil en vertical: los hábitos van en filas compactas (0.7.5). Es lo contrario del corte de 760 px de components.css.
+  const MQ_ESTRECHO = window.matchMedia('(max-width: 759.98px) and (orientation: portrait), (max-width: 759.98px) and (min-height: 540.02px), (max-width: 599.98px)');
+  const estrecho = () => MQ_ESTRECHO.matches;
   function pintarTareas() {
     const hoy = hoyIso();
     const corte = cortarHorizonte(visibles(), hoy, E.verLejos ? 0 : E.horizonte);
@@ -354,6 +357,8 @@
     const fab = $('#fab');
     fab.hidden = !(E.tab === 'tareas' || E.tab === 'calendario' || E.tab === 'habitos' || E.tab === 'notas' || (E.tab === 'proyectos' && !E.pr.elegir && !(E.pr.abierto && !ancho()))) || !!$('#sheetRoot').innerHTML;
     const d = E.cal.dia;
+    fab.classList.toggle('fab-hab', E.tab === 'habitos'); // en el móvil en vertical, solo el «+»
+    if (E.tab === 'habitos') fab.setAttribute('aria-label', 'Nuevo hábito'); else fab.removeAttribute('aria-label');
     fab.lastChild.textContent = E.tab === 'habitos' ? 'Hábito' : E.tab === 'proyectos' ? 'Proyecto' : E.tab === 'notas' ? 'Nota' : E.tab === 'calendario' && E.cal.vista === 'mes' ? 'Tarea el ' + deIso(d).getDate() + ' ' + MESES_L[deIso(d).getMonth()].slice(0, 3) : 'Tarea';
   }
 
@@ -772,8 +777,38 @@
     return '<li class="hab c-' + c.color + '" data-hab="' + esc(h.id) + '"><div class="main"><button type="button" class="name" data-hacc="abrir">' + esc(h.icono + ' ' + h.nombre) + '</button><div class="sub">' + sub.join('') + '</div></div>' +
       botonHabito(h, hoy) + (t === 'mes' || t === 'diames' ? '' : tiraSemana(h, hoy)) + '</li>';
   }
+  /** ¿Ya está por hoy? Hecho o saltado; los semanales y mensuales, si el periodo está cumplido. */
+  function habitoListo(h, hoy) {
+    const t = h.frecuencia.tipo;
+    if (t === 'semana' || t === 'mes') { const st = statsHabito(h, E.marcas, hoy); return !!(st.actual && st.actual.cumplido); }
+    const m = marcaDe(h.id, hoy);
+    return marcaHecha(h, m) || (m || {}).estado === 'saltado';
+  }
+  /* Móvil en vertical: una línea por hábito con la semana en rayitas, la racha y el botón de hoy */
+  function rayitas(h, hoy) {
+    const l = lunesDe(hoy);
+    let hechos = 0;
+    const r = DIAS_L.map((_, i) => {
+      const dia = sumarDias(l, i);
+      const m = marcaDe(h.id, dia);
+      const ok = marcaHecha(h, m);
+      if (ok) hechos++;
+      const cls = ok ? 'ok' : m && m.estado === 'no' ? 'no' : m && m.estado === 'saltado' ? 'skip' : m && m.cantidad ? 'part' : DIARIOS_T.indexOf(h.frecuencia.tipo) > -1 && !tocaDia(h, dia) ? 'nt' : '';
+      return '<i class="' + cls + (dia === hoy ? ' today' : '') + '"></i>';
+    }).join('');
+    return '<span class="pt" role="img" aria-label="Esta semana: ' + hechos + (hechos === 1 ? ' día hecho' : ' días hechos') + '">' + r + '</span>';
+  }
+  function filaHabito(h, hoy) {
+    const st = statsHabito(h, E.marcas, hoy);
+    const t = h.frecuencia.tipo;
+    const unidadR = DIARIOS_T.indexOf(t) > -1 ? '' : t === 'semana' ? ' sem' : st.racha === 1 ? ' mes' : ' meses';
+    return '<li class="hab fina c-' + catDe(h.categoria).color + '" data-hab="' + esc(h.id) + '"><button type="button" class="abre" data-hacc="abrir"><span class="ico" aria-hidden="true">' + esc(h.icono) + '</span>' +
+      '<span class="main"><span class="name">' + esc(h.nombre) + '</span>' + (t === 'mes' || t === 'diames' ? '' : rayitas(h, hoy)) + '</span>' +
+      (st.racha ? '<span class="racha">🔥 ' + st.racha + unidadR + '</span>' : '') + '</button>' + botonHabito(h, hoy) + '</li>';
+  }
   function pintarHabitos() {
     const hoy = hoyIso();
+    const fino = estrecho();
     const act = habsActivos();
     const filtros = [['hoy', 'Hoy'], ['diarios', 'Diarios'], ['semanales', 'Semanales'], ['mensuales', 'Mensuales'], ['archivados', 'Archivados']];
     let h = '<nav class="chips" aria-label="Filtrar hábitos">' + filtros.filter((f) => f[0] !== 'archivados' || E.habs.some((x) => x.archivado)).map((f) => '<button type="button" class="chip" data-hfiltro="' + f[0] + '" aria-pressed="' + (E.habFiltro === f[0]) + '">' + f[1] + '</button>').join('') + '</nav>';
@@ -789,11 +824,12 @@
         const l = lista.filter((x) => grupoHabito(x) === g[0]);
         if (!l.length) return;
         hay = true;
-        h += '<h2 class="day">' + esc(g[1]) + ' <span>' + l.length + '</span></h2><ul class="list cols">' + l.map((x) => tarjetaHabito(x, hoy)).join('') + '</ul>';
+        h += '<h2 class="day' + (fino ? ' fino' : '') + '">' + esc(g[1]) + ' <span>' + (fino ? l.filter((x) => habitoListo(x, hoy)).length + ' de ' : '') + l.length + '</span></h2>' +
+          (fino ? '<ul class="list finas">' + l.map((x) => filaHabito(x, hoy)).join('') : '<ul class="list cols">' + l.map((x) => tarjetaHabito(x, hoy)).join('')) + '</ul>';
       });
     }
     if (!hay) h += '<div class="empty">' + (E.habs.length ? (E.habFiltro === 'hoy' ? 'Hoy no te toca ningún hábito más. 🎉' : 'No hay hábitos aquí.') : 'Aún no hay hábitos.<br>Toca <b>+ Hábito</b> para crear el primero: leer, caminar, revisar riegos…') + '</div>';
-    else h += '<p class="hint hab-hint">Toca el botón para marcarlo; mantenlo pulsado para saltar, marcar «no» o apuntar una cantidad. Los días de la tira también se pueden tocar.</p>';
+    else h += '<p class="hint hab-hint">Toca el botón para marcarlo; mantenlo pulsado para saltar, marcar «no» o apuntar una cantidad. ' + (fino ? 'Toca el nombre para ver la ficha y corregir otro día.' : 'Los días de la tira también se pueden tocar.') + '</p>';
     $('#view').innerHTML = h;
   }
 
@@ -1875,6 +1911,7 @@
     const r = filaPropia(e.target);
     if (r) { e.preventDefault(); clearTimeout(largoT); abrirMover([r.dataset.id]); }
   });
+  MQ_ESTRECHO.addEventListener('change', () => { if (E.tab === 'habitos') pintar(); });
   MQ_ANCHO.addEventListener('change', () => pintar()); // al girar el móvil se repinta con la otra vista
   let diaPintado = hoyIso();
   const revisarDia = () => { if (hoyIso() !== diaPintado) { diaPintado = hoyIso(); pintar(); } };

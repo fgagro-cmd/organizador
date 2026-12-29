@@ -2,7 +2,7 @@
 
 App para el móvil, la tablet y el PC que reúne en un solo sitio tus tareas, tus hábitos y lo pendiente de **Asesor**, **Gestión fincas** y **AgroServicios**. Funciona sin conexión. El estilo es el de Gestión fincas.
 
-Versión 0.7.4.
+Versión 0.7.5.
 
 ## Qué hace ya
 - **Apuntes de una IA** (0.7.2): si Muse, Claude u otra IA escribe en la copia común, la app revisa cada tarea antes de guardarla (`revisar.js`).
@@ -52,7 +52,7 @@ Versión 0.7.4.
   - Diarios, días concretos, cada N días, X veces por semana, X veces al mes o un día al mes.
   - Se marcan con sí/no o con una cantidad (por ejemplo, 2 L).
   - Un toque lo marca como hecho. Mantenlo pulsado para saltar, marcar «no» o apuntar la cantidad.
-  - Tira de la semana en cada hábito. En el detalle: racha y mejor racha, fuerza (como Loop: un fallo no tira la racha entera), últimos 30 días, veces totales y calendario del mes.
+  - Tira de la semana en cada hábito (en el móvil en vertical, filas compactas con la semana en rayitas). En el detalle: racha y mejor racha, fuerza (como Loop: un fallo no tira la racha entera), últimos 30 días, veces totales y calendario del mes.
   - Saltar un día no rompe la racha. Archivar conserva la historia.
   - Aviso opcional en el calendario «Hábitos», aparte del tuyo.
 - **Resumen**:
@@ -117,6 +117,9 @@ Todo se guarda en el móvil (IndexedDB) y se copia a tu hoja «Organizador». El
 ### Paso a la 0.7.2 (apuntes de una IA)
 - No hace falta tocar el script ni la hoja. Actualiza todos los aparatos.
 
+### Paso a la 0.7.5 (hábitos en filas compactas)
+En el móvil en vertical, cada hábito es una línea: icono, nombre, la semana en rayitas, racha y botón de hoy. Los días pasados se corrigen en la ficha (tocar el nombre). En tablet, PC y móvil en horizontal siguen las tarjetas. No cambian los datos guardados ni el script.
+
 ### Paso a la 0.7.4 (restaurar desde fichero)
 Ajustes › «Restaurar desde fichero…» con una copia `organizador-AAAA-MM-DD.json`. Lo de la copia manda en todos los aparatos: lo que cambia lleva la hora de ahora y lo que no está en la copia queda borrado. No cambian los datos guardados ni el script.
 
@@ -147,6 +150,6 @@ Al cambiar cualquier fichero, sube `VERSION` en `sw.js` para que el móvil recoj
 
 ## Pruebas
 - Lógica y script de Google con dobles de Sheets y Calendar: `node --test test/*.test.js`
-- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py`, `objetivos.py`, `revisar.py` y `horizontal.py` (Playwright).
+- Recorridos en navegador, con la app servida en `localhost:8765`: `python3 test/e2e/tramo1.py`, `tramo2.py`, `tramo3.py`, `tramo4.py`, `aparatos.py`, `mover.py`, `proyectos.py`, `notas.py`, `objetivos.py`, `revisar.py`, `filas_habitos.py` y `horizontal.py` (Playwright).
   - Usan un script de Google falso (`test/e2e/hoja_falsa.py`) con revisiones y conflictos.
   - `aparatos.py` prueba un móvil y un PC a la vez.
