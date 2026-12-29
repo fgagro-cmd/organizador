@@ -504,3 +504,28 @@ input[type=search]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px va
 @media (min-width: 760px), (orientation: landscape) and (min-width: 600px) and (max-height: 540px) {
   .objs ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 16px; }
 }
+
+/* ---------- 0.7.5: Hábitos en filas compactas (móvil en vertical; las pinta app.js con MQ_ESTRECHO) ---------- */
+.day.fino { margin-top: 10px; }
+.list.finas { gap: 0; background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); overflow: hidden; }
+.hab.fina { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 0 8px 0 0; border-radius: 0; box-shadow: none; border-bottom: 1px solid var(--border); }
+.hab.fina:last-child { border-bottom: 0; }
+.hab.fina .abre { flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 9px; background: none; border: 0; padding: 4px 4px 4px 8px; font: inherit; color: inherit; text-align: left; }
+.hab.fina .ico { flex: none; width: 26px; text-align: center; font-size: 20px; line-height: 1; }
+.hab.fina .main { flex: 1; }
+.hab.fina .name { display: block; min-height: 0; font-size: 15.5px; line-height: 1.2; }
+.hab.fina .racha { flex: none; font-size: 13px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.hab.fina .big { position: relative; flex: none; width: 40px; height: 40px; padding: 0; }
+.hab.fina .big::after { content: ''; position: absolute; inset: -8px; } /* zona de toque de 52 px */
+.hab.fina .big[aria-pressed="false"]:not(.part):not(.no):not(.skip) { color: transparent; }
+.pt { display: flex; gap: 3px; margin-top: 5px; }
+.pt i { width: 13px; height: 5px; border-radius: 3px; background: var(--border); }
+.pt i.ok { background: var(--c); }
+.pt i.part { background: linear-gradient(90deg, var(--c) 50%, var(--border) 50%); }
+.pt i.no { background: var(--danger); }
+.pt i.skip { background: var(--border-input); }
+.pt i.nt { background: transparent; }
+.pt i.today:not(.ok) { box-shadow: 0 0 0 1.5px var(--c); }
+@media (max-width: 759.98px) and (orientation: portrait), (max-width: 759.98px) and (min-height: 540.02px), (max-width: 599.98px) {
+  .fab.fab-hab { width: var(--fab-h); padding: 0; justify-content: center; font-size: 0; gap: 0; }
+}
